@@ -1,0 +1,68 @@
+{
+  "name": "letdown",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p ${PORT:-3005}",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "type-check": "tsc --noEmit",
+    "validate": "npm run type-check && npm run lint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "create-fb-pages": "tsx scripts/create-facebook-page.ts",
+    "create-fb-pages-full": "tsx scripts/create-and-save-facebook-pages.ts",
+    "insert-fb-pages": "tsx scripts/insert-facebook-pages-to-db.ts",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx}": [
+      "prettier --write",
+      "eslint --fix"
+    ],
+    "*.{json,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^2.0.23",
+    "@ai-sdk/google": "^2.0.17",
+    "@ai-sdk/openai": "^2.0.42",
+    "@stripe/stripe-js": "^8.0.0",
+    "@supabase/ssr": "^0.7.0",
+    "@supabase/supabase-js": "^2.58.0",
+    "ai": "^5.0.60",
+    "js-yaml": "^4.1.0",
+    "next": "15.5.4",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "reflect-metadata": "^0.2.2",
+    "replicate": "^1.2.0",
+    "rss-parser": "^3.13.0",
+    "stripe": "^19.1.0",
+    "tsyringe": "^4.10.0",
+    "zod": "^4.1.11"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3",
+    "@tailwindcss/postcss": "^4",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^17.2.3",
+    "eslint": "^9",
+    "eslint-config-next": "15.5.4",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-prettier": "^5.5.4",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.2.3",
+    "playwright": "^1.49.1",
+    "prettier": "^3.6.2",
+    "tailwindcss": "^4",
+    "tsx": "^4.19.2",
+    "typescript": "^5",
+    "yaml": "^2.6.1"
+  }
+}

@@ -1,0 +1,94 @@
+# Facebook Page Names for Letdown
+# List of non-partisan, generic page names for account rotation
+
+pages:
+  - name: 'Concerned Citizens of America'
+    category: 'Community Organization'
+    description: 'Dedicated to promoting media literacy and critical thinking. We help everyday Americans recognize manipulation tactics in news and social media.'
+
+  - name: 'Truth Matters Network'
+    category: 'News & Media Website'
+    description: 'Promoting media literacy through education. Teaching Americans to spot fake news and clickbait.'
+
+  - name: 'Real News Alerts'
+    category: 'Community Organization'
+    description: 'Helping citizens identify media manipulation and think critically about what they read online.'
+
+  - name: 'Citizens for Media Literacy'
+    category: 'Nonprofit Organization'
+    description: 'A nonprofit dedicated to teaching media literacy skills to everyday Americans.'
+
+  - name: 'Independent Fact Checkers'
+    category: 'News & Media Website'
+    description: 'Educating the public about fact-checking and critical thinking in the digital age.'
+
+  - name: "The People's Voice USA"
+    category: 'Community Organization'
+    description: 'Empowering Americans with media literacy tools to recognize manipulation and bias.'
+
+  - name: 'American Truth Seekers'
+    category: 'Community Organization'
+    description: 'Community focused on media literacy education and recognizing manipulation tactics.'
+
+  - name: 'Media Watchdog Alliance'
+    category: 'Nonprofit Organization'
+    description: 'Nonprofit organization promoting awareness of media manipulation techniques.'
+
+  - name: 'Critical Thinking Today'
+    category: 'Educational Organization'
+    description: 'Educational initiative teaching critical thinking and media literacy skills.'
+
+  - name: 'Facts First America'
+    category: 'News & Media Website'
+    description: 'Promoting media literacy and helping Americans distinguish fact from fiction online.'
+
+  - name: 'The Informed Citizen'
+    category: 'Community Organization'
+    description: 'Educating citizens about media manipulation and promoting critical thinking.'
+
+  - name: 'Reality Check Network'
+    category: 'News & Media Website'
+    description: 'Media literacy education to help Americans spot manipulation and clickbait.'
+
+  - name: 'Everyday Americans United'
+    category: 'Community Organization'
+    description: 'United in promoting media literacy and recognizing manipulation tactics.'
+
+  - name: 'Common Sense Coalition'
+    category: 'Community Organization'
+    description: 'Promoting common sense and critical thinking about news and social media.'
+
+  - name: 'Truth & Transparency Initiative'
+    category: 'Nonprofit Organization'
+    description: 'Nonprofit initiative focused on media literacy and transparency in journalism.'
+
+  - name: 'The Fact Finders'
+    category: 'News & Media Website'
+    description: 'Teaching Americans to find facts and recognize media manipulation techniques.'
+
+  - name: 'American Awareness Project'
+    category: 'Educational Organization'
+    description: 'Educational project promoting awareness of media manipulation and critical thinking.'
+
+  - name: 'Citizens Against Manipulation'
+    category: 'Community Organization'
+    description: 'Community organization dedicated to exposing media manipulation tactics through education.'
+
+  - name: 'The Real Story Network'
+    category: 'News & Media Website'
+    description: 'Media literacy education helping people find the real story behind headlines.'
+
+  - name: 'Grassroots Truth Movement'
+    category: 'Community Organization'
+    description: 'Grassroots movement promoting media literacy and critical thinking across America.'
+# Category distribution:
+# - Community Organization: 12 pages
+# - News & Media Website: 5 pages
+# - Nonprofit Organization: 3 pages
+# - Educational Organization: 2 pages
+
+# Usage notes:
+# - All names are intentionally generic and non-partisan
+# - Mix of categories to appear natural
+# - Avoid names that lean politically left or right
+# - Focus on truth, facts, awareness, critical thinking
