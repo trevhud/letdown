@@ -1,9 +1,12 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = (await request.json()) as {
+      pageId?: string;
+      sentimentBias?: string | null;
+    };
     const { pageId, sentimentBias } = body;
 
     if (!pageId) {
@@ -13,22 +16,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!['left', 'right', 'neutral', null].includes(sentimentBias)) {
+    if (!['left', 'right', null].includes(sentimentBias ?? null)) {
       return NextResponse.json(
-        { error: 'sentimentBias must be "left", "right", "neutral", or null' },
+        { error: 'sentimentBias must be "left", "right", or null' },
         { status: 400 }
       );
     }
 
-    // Update the page's sentiment_bias
-    const { error } = await supabaseAdmin
-      .from('facebook_pages')
-      .update({ sentiment_bias: sentimentBias })
-      .eq('page_id', pageId);
-
-    if (error) {
-      throw new Error(`Failed to update sentiment: ${error.message}`);
-    }
+    const db = await getDB();
+    await db
+      .prepare('UPDATE facebook_pages SET sentiment_bias = ? WHERE page_id = ?')
+      .bind(sentimentBias ?? null, pageId)
+      .run();
 
     return NextResponse.json({
       success: true,

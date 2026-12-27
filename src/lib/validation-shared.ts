@@ -39,8 +39,8 @@ export function validateGeneratedContent(
     errors.push('Explainer text is required');
   } else if (content.explainer_text.trim().length < 100) {
     errors.push('Explainer text is too short (minimum 100 characters)');
-  } else if (content.explainer_text.trim().length > 2000) {
-    errors.push('Explainer text is too long (maximum 2000 characters)');
+  } else if (content.explainer_text.trim().length > 4000) {
+    errors.push('Explainer text is too long (maximum 4000 characters)');
   }
 
   // Validate manipulation tactics

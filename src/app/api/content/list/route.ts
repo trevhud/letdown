@@ -1,29 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSessionUser } from '@/lib/auth';
+import { getDB } from '@/lib/db';
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser(request.headers);
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     const status = request.nextUrl.searchParams.get('status') || 'approved';
+    const db = await getDB();
+    const { results } = await db
+      .prepare(
+        'SELECT id, headline, slug, image_url, created_at, status FROM generated_content WHERE status = ? ORDER BY created_at ASC'
+      )
+      .bind(status)
+      .all();
 
-    const { data, error } = await supabaseAdmin
-      .from('generated_content')
-      .select('id, headline, slug, image_url, created_at, status')
-      .eq('status', status)
-      .order('created_at', { ascending: true });
-
-    if (error) throw error;
-
-    return NextResponse.json(data);
+    return NextResponse.json(results || []);
   } catch (error) {
     const err = error as Error;
     return NextResponse.json({ error: err.message }, { status: 500 });

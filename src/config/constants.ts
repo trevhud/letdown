@@ -11,17 +11,27 @@ export const CONFIG = {
     minEngagementScore: 1000,
   },
   AI: {
-    // Active model for content generation
+    // Active models routed through Cloudflare AI Gateway Unified Billing (env.AI.run)
     activeModel: {
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-5',
+      provider: 'cloudflare-ai-gateway',
+      model: 'xai/grok-4.20-0309-non-reasoning',
     },
+    decisionModel: '@cf/cloudflare/clef-2',
+    fallbackModel: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
+    imageModel: '@cf/black-forest-labs/flux-2-klein-9b',
 
     // Multi-model support with weighted selection for A/B testing (future use)
     models: [
-      { provider: 'anthropic', model: 'claude-sonnet-4-5', weight: 0.6 },
-      { provider: 'openai', model: 'gpt-4-turbo', weight: 0.3 },
-      { provider: 'google', model: 'gemini-2.0-flash', weight: 0.1 },
+      {
+        provider: 'cloudflare-ai-gateway',
+        model: 'xai/grok-4.20-0309-non-reasoning',
+        weight: 0.6,
+      },
+      {
+        provider: 'cloudflare-ai-gateway',
+        model: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
+        weight: 0.4,
+      },
     ],
     // Prompt variants for A/B testing
     prompts: {
@@ -36,31 +46,29 @@ export const CONFIG = {
         weight: 0.3,
       },
     },
-    temperature: 0.8,
-    maxTokens: 500,
-    imageProvider: 'replicate', // Download and store in Supabase Storage
+    temperature: 0.85,
+    maxTokens: 2000,
+    imageProvider: 'workers-ai', // FLUX.2 Klein 9B -> stored in Cloudflare R2
 
-    // Web search configuration - Multi-provider strategy for 100% coverage
-    // See docs/web-search-compatibility.md for details
+    // Web search configuration - Tavily across all 8 fact-checking domains
     webSearch: {
-      provider: 'anthropic' as const, // Primary provider
+      provider: 'tavily' as const,
       enabled: true,
       maxUses: 1,
 
-      // Domain mapping based on test results
-      // Anthropic: 5/8 domains (best quality, integrated with AI SDK)
-      anthropicDomains: [
+      anthropicDomains: [] as string[],
+
+      tavilyDomains: [
         'factcheck.org',
         'snopes.com',
         'politifact.com',
+        'reuters.com',
+        'apnews.com',
+        'factcheck.afp.com',
         'fullfact.org',
         'mediabiasfactcheck.com',
       ],
 
-      // Tavily: 4/8 domains (fills gaps where Anthropic is blocked)
-      tavilyDomains: ['reuters.com', 'apnews.com', 'factcheck.afp.com'],
-
-      // Combined: 8/8 domains (100% coverage)
       allowedDomains: [
         'factcheck.org',
         'snopes.com',

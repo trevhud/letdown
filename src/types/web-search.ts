@@ -2,7 +2,7 @@
  * Configuration for web search providers
  */
 export interface WebSearchConfig {
-  provider: 'anthropic' | 'google' | 'openai' | 'none';
+  provider: 'anthropic' | 'google' | 'openai' | 'tavily' | 'none';
   enabled: boolean;
 
   // Common settings

@@ -1,37 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSessionUser } from '@/lib/auth';
+import { getDB, nowIso } from '@/lib/db';
 
-// GET /api/settings/autonomous-mode
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser(request.headers);
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Fetch autonomous mode setting
-    const { data, error } = await supabaseAdmin
-      .from('automation_config')
-      .select('value')
-      .eq('key', 'autonomous_mode')
-      .single();
+    const db = await getDB();
+    const row = await db
+      .prepare("SELECT value FROM automation_config WHERE key = 'autonomous_mode'")
+      .first<{ value: string }>();
 
-    if (error) {
-      console.error('Error fetching autonomous mode:', error);
-      return NextResponse.json(
-        { error: 'Failed to fetch autonomous mode setting' },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json({
-      enabled: data.value === 'true',
-    });
+    return NextResponse.json({ enabled: row?.value === 'true' });
   } catch (error) {
     console.error('Error in autonomous mode GET:', error);
     return NextResponse.json(
@@ -41,20 +24,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/settings/autonomous-mode
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser(request.headers);
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { enabled } = await request.json();
-
+    const { enabled } = (await request.json()) as { enabled?: unknown };
     if (typeof enabled !== 'boolean') {
       return NextResponse.json(
         { error: 'enabled must be a boolean' },
@@ -62,26 +39,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Update autonomous mode setting
-    const { error } = await supabaseAdmin
-      .from('automation_config')
-      .update({
-        value: enabled ? 'true' : 'false',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('key', 'autonomous_mode');
-
-    if (error) {
-      console.error('Error updating autonomous mode:', error);
-      return NextResponse.json(
-        { error: 'Failed to update autonomous mode setting' },
-        { status: 500 }
-      );
-    }
-
-    console.log(
-      `[AutonomousMode] Updated to: ${enabled ? 'ON' : 'OFF'} by ${user.email}`
-    );
+    const db = await getDB();
+    await db
+      .prepare(
+        `INSERT INTO automation_config (key, value, updated_at)
+         VALUES ('autonomous_mode', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind(enabled ? 'true' : 'false', nowIso())
+      .run();
 
     return NextResponse.json({
       success: true,

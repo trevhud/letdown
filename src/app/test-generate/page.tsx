@@ -99,7 +99,7 @@ function TestGenerateContent() {
                 type="text"
                 value={topic}
                 onChange={e => setTopic(e.target.value)}
-                placeholder="e.g., Biden climate policy, Trump tariffs, etc."
+                placeholder="e.g., AI regulation, Federal Reserve rates, energy policy..."
                 className="w-full p-4 border-2 border-purple-200 rounded-2xl text-lg focus:border-purple-500 focus:outline-none transition-colors duration-200"
               />
             </div>

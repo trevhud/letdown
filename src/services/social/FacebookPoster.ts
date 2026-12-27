@@ -1,16 +1,17 @@
 import { injectable, inject } from 'tsyringe';
-import { supabaseAdmin } from '@/lib/supabase';
-import { Database } from '@/../supabase/types';
+import {
+  getDB,
+  hydrateContent,
+  newId,
+  nowIso,
+  type FacebookPageRow,
+  type GeneratedContentRow,
+} from '@/lib/db';
 import { FacebookPageSyncService } from '@/services/facebook/FacebookPageSyncService';
-
-type FacebookPage = Database['public']['Tables']['facebook_pages']['Row'];
-type Post = Database['public']['Tables']['posts']['Insert'];
-type GeneratedContent =
-  Database['public']['Tables']['generated_content']['Row'];
 
 export interface PostToFacebookParams {
   contentId: string;
-  pageId?: string; // Optional - if not provided, will use rotation
+  pageId?: string;
 }
 
 export interface PostToFacebookResult {
@@ -27,29 +28,25 @@ export class FacebookPoster {
     private syncService: FacebookPageSyncService
   ) {}
 
-  /**
-   * Post content to Facebook
-   * Uses account rotation if no specific page is provided
-   */
   async post(params: PostToFacebookParams): Promise<PostToFacebookResult> {
     try {
-      // Fetch the content
-      const { data: content, error: contentError } = await supabaseAdmin
-        .from('generated_content')
-        .select('*')
-        .eq('id', params.contentId)
-        .single();
+      const db = await getDB();
+      const rawContent = await db
+        .prepare('SELECT * FROM generated_content WHERE id = ?')
+        .bind(params.contentId)
+        .first<Record<string, unknown>>();
+      const content = hydrateContent(rawContent);
 
-      if (contentError || !content) {
+      if (!content) {
         return { success: false, error: 'Content not found' };
       }
 
-      // Get the page to use (either specified or via rotation)
-      // When using rotation, filter by content sentiment for targeted posting
       const page = params.pageId
         ? await this.getPageById(params.pageId)
         : await this.getNextAvailablePage(
-            content.sentiment as 'left' | 'right' | null
+            content.sentiment === 'left' || content.sentiment === 'right'
+              ? content.sentiment
+              : null
           );
 
       if (!page) {
@@ -62,7 +59,6 @@ export class FacebookPoster {
         };
       }
 
-      // Check if token is expired
       if (
         page.token_expires_at &&
         new Date(page.token_expires_at) < new Date()
@@ -73,17 +69,14 @@ export class FacebookPoster {
         };
       }
 
-      // Build the landing page URL with UTM params
       const landingPageUrl = this.buildLandingPageUrl(content, page);
 
-      // IMPORTANT: Publish content BEFORE posting to Facebook
-      // This ensures the landing page is accessible when Facebook scrapes it for Open Graph metadata
-      await supabaseAdmin
-        .from('generated_content')
-        .update({ status: 'published' })
-        .eq('id', content.id);
+      // Publish content BEFORE posting so Facebook can scrape OG metadata
+      await db
+        .prepare('UPDATE generated_content SET status = ? WHERE id = ?')
+        .bind('published', content.id)
+        .run();
 
-      // Post to Facebook Graph API
       const fbResult = await this.postToFacebookAPI({
         pageAccessToken: page.access_token,
         message: content.headline,
@@ -92,15 +85,13 @@ export class FacebookPoster {
       });
 
       if (!fbResult.success) {
-        // If Facebook post fails, revert content back to approved status
-        await supabaseAdmin
-          .from('generated_content')
-          .update({ status: 'approved' })
-          .eq('id', content.id);
+        await db
+          .prepare('UPDATE generated_content SET status = ? WHERE id = ?')
+          .bind('approved', content.id)
+          .run();
         return { success: false, error: fbResult.error };
       }
 
-      // Verify the post actually exists on Facebook
       const verified = await this.verifyPost(
         fbResult.postId!,
         page.access_token
@@ -111,8 +102,6 @@ export class FacebookPoster {
           '[FacebookPoster] Post verification failed:',
           fbResult.postId
         );
-        // Don't revert content status - it might still be visible
-        // Just record the post as failed
         await this.recordPost({
           content,
           page,
@@ -127,7 +116,6 @@ export class FacebookPoster {
         };
       }
 
-      // Record the post in our database
       await this.recordPost({
         content,
         page,
@@ -136,14 +124,11 @@ export class FacebookPoster {
         verified: true,
       });
 
-      // Sync page stats from Facebook (replaces manual increment)
-      // This ensures our stats stay accurate even if posts are deleted or added outside our system
       await this.syncService.syncSinglePage(page.page_id).catch(err => {
         console.error(
           '[FacebookPoster] Failed to sync page stats after posting:',
           err
         );
-        // Don't fail the post if sync fails - we can sync manually later
       });
 
       return {
@@ -158,65 +143,59 @@ export class FacebookPoster {
     }
   }
 
-  private async getPageById(pageId: string): Promise<FacebookPage | null> {
-    const { data } = await supabaseAdmin
-      .from('facebook_pages')
-      .select('*')
-      .eq('page_id', pageId)
-      .eq('status', 'active')
-      .single();
-
-    return data;
+  private async getPageById(pageId: string): Promise<FacebookPageRow | null> {
+    const db = await getDB();
+    return db
+      .prepare(
+        "SELECT * FROM facebook_pages WHERE page_id = ? AND status = 'active'"
+      )
+      .bind(pageId)
+      .first<FacebookPageRow>();
   }
 
   private async getNextAvailablePage(
     sentimentBias?: 'left' | 'right' | null
-  ): Promise<FacebookPage | null> {
-    // Build query for active pages
-    let query = supabaseAdmin
-      .from('facebook_pages')
-      .select('*')
-      .eq('status', 'active');
+  ): Promise<FacebookPageRow | null> {
+    const db = await getDB();
+    const page = sentimentBias
+      ? await db
+          .prepare(
+            `SELECT * FROM facebook_pages
+             WHERE status = 'active' AND sentiment_bias = ?
+             ORDER BY last_post_at IS NOT NULL, last_post_at ASC
+             LIMIT 1`
+          )
+          .bind(sentimentBias)
+          .first<FacebookPageRow>()
+      : await db
+          .prepare(
+            `SELECT * FROM facebook_pages
+             WHERE status = 'active'
+             ORDER BY last_post_at IS NOT NULL, last_post_at ASC
+             LIMIT 1`
+          )
+          .first<FacebookPageRow>();
 
-    // Filter by sentiment if provided
-    if (sentimentBias) {
-      query = query.eq('sentiment_bias', sentimentBias);
+    if (!page) {
+      console.error(
+        sentimentBias
+          ? `[FacebookPoster] No active pages found with sentiment_bias='${sentimentBias}'`
+          : '[FacebookPoster] No active pages found'
+      );
     }
-
-    // Get pages ordered by last_post_at (oldest first for rotation)
-    const { data: pages } = await query
-      .order('last_post_at', { ascending: true, nullsFirst: true })
-      .limit(1);
-
-    if (!pages || pages.length === 0) {
-      if (sentimentBias) {
-        console.error(
-          `[FacebookPoster] No active pages found with sentiment_bias='${sentimentBias}'`
-        );
-      } else {
-        console.error('[FacebookPoster] No active pages found');
-      }
-      return null;
-    }
-
-    return pages[0];
+    return page;
   }
 
   private buildLandingPageUrl(
-    content: GeneratedContent,
-    page: FacebookPage
+    content: GeneratedContentRow,
+    page: FacebookPageRow
   ): string {
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://let-down.org';
     const url = new URL(`/${content.slug}`, baseUrl);
-
-    // Add UTM parameters for tracking
     url.searchParams.set('utm_source', 'facebook');
     url.searchParams.set('utm_account', page.page_name);
     url.searchParams.set('utm_model', content.ai_model || 'unknown');
     url.searchParams.set('utm_variant', content.prompt_variant || 'default');
-
-    console.log('[FacebookPoster] Built landing page URL:', url.toString());
-
     return url.toString();
   }
 
@@ -232,70 +211,51 @@ export class FacebookPoster {
     error?: string;
   }> {
     const maxRetries = 3;
-    const baseDelay = 2000; // 2 seconds
+    const baseDelay = 2000;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         const apiUrl = `https://graph.facebook.com/v21.0/me/feed`;
-
-        // Use URLSearchParams (form-encoded) like the working code
         const formParams = new URLSearchParams({
           message: params.message,
           link: params.link,
           access_token: params.pageAccessToken,
         });
 
-        // Note: When posting a link, Facebook automatically fetches the preview image
-        // from the landing page's Open Graph tags. We don't need to (and shouldn't)
-        // specify 'picture' separately as it may conflict with 'link'.
-
         const response = await fetch(apiUrl, {
           method: 'POST',
           body: formParams,
-          // No Content-Type header - let browser/fetch set it automatically
         });
-
-        const data = await response.json();
+        const data = (await response.json()) as {
+          id?: string;
+          error?: { is_transient?: boolean; code?: number; message?: string };
+        };
 
         if (!response.ok) {
           console.error('Facebook API error:', data);
-
-          // Check if error is transient and we should retry
           const isTransient =
             data.error?.is_transient === true || data.error?.code === 2;
-
           if (isTransient && attempt < maxRetries) {
-            const delay = baseDelay * Math.pow(2, attempt); // Exponential backoff
-            console.log(
-              `[FacebookPoster] Transient error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})`
-            );
+            const delay = baseDelay * Math.pow(2, attempt);
             await new Promise(resolve => setTimeout(resolve, delay));
-            continue; // Retry
+            continue;
           }
-
           return {
             success: false,
             error: data.error?.message || 'Facebook API error',
           };
         }
 
-        // data.id is in format {page-id}_{post-id}
-        const postId = data.id;
+        const postId = data.id!;
         const postUrl = `https://www.facebook.com/${postId}`;
-
         return { success: true, postId, postUrl };
       } catch (error) {
         const err = error as Error;
-
         if (attempt < maxRetries) {
           const delay = baseDelay * Math.pow(2, attempt);
-          console.log(
-            `[FacebookPoster] Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries}): ${err.message}`
-          );
           await new Promise(resolve => setTimeout(resolve, delay));
-          continue; // Retry
+          continue;
         }
-
         return { success: false, error: err.message };
       }
     }
@@ -308,19 +268,18 @@ export class FacebookPoster {
     accessToken: string
   ): Promise<boolean> {
     try {
-      // Wait 3 seconds for Facebook to process the post
       await new Promise(resolve => setTimeout(resolve, 3000));
-
       const apiUrl = `https://graph.facebook.com/v21.0/${postId}?fields=id,created_time,message&access_token=${accessToken}`;
       const response = await fetch(apiUrl);
-      const data = await response.json();
-
+      const data = (await response.json()) as {
+        id?: string;
+        created_time?: string;
+        error?: unknown;
+      };
       if (!response.ok || data.error) {
         console.error('[FacebookPoster] Verification API error:', data);
         return false;
       }
-
-      // Post exists if it has an id and created_time
       return !!(data.id && data.created_time);
     } catch (error) {
       console.error('[FacebookPoster] Verification failed:', error);
@@ -329,36 +288,39 @@ export class FacebookPoster {
   }
 
   private async recordPost(params: {
-    content: GeneratedContent;
-    page: FacebookPage;
+    content: GeneratedContentRow;
+    page: FacebookPageRow;
     platformPostId: string;
     postUrl: string;
     verified: boolean;
   }): Promise<void> {
-    const post: Post = {
-      content_id: params.content.id,
-      platform: 'facebook',
-      account_id: params.page.id, // Use UUID id, not Facebook page_id
-      account_name: params.page.page_name,
-      post_url: params.postUrl,
-      platform_post_id: params.platformPostId, // Store Facebook post ID for deletion
-      page_id: params.page.page_id, // Store Facebook page_id to get access token for deletion
-      posted_at: new Date().toISOString(),
-      status: params.verified ? 'posted' : 'failed', // Mark as failed if verification failed
-      utm_source: 'facebook',
-      utm_account: params.page.page_name,
-      utm_model: params.content.ai_model,
-      utm_variant: params.content.prompt_variant,
-    };
-
-    const { error } = await supabaseAdmin.from('posts').insert(post);
-
-    if (error) {
-      console.error('[FacebookPoster] Failed to record post:', error);
-      throw new Error(`Failed to record post: ${error.message}`);
-    }
-
-    // Content status is already 'published' (set before posting to Facebook)
-    // No need to update it again here
+    const db = await getDB();
+    const now = nowIso();
+    await db
+      .prepare(
+        `INSERT INTO posts (
+           id, content_id, platform, account_id, account_name, post_url,
+           platform_post_id, page_id, posted_at, status,
+           utm_source, utm_account, utm_model, utm_variant, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        newId(),
+        params.content.id,
+        'facebook',
+        params.page.id,
+        params.page.page_name,
+        params.postUrl,
+        params.platformPostId,
+        params.page.page_id,
+        now,
+        params.verified ? 'posted' : 'failed',
+        'facebook',
+        params.page.page_name,
+        params.content.ai_model,
+        params.content.prompt_variant,
+        now
+      )
+      .run();
   }
 }

@@ -1,9 +1,9 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
   try {
-    const { contentId } = await request.json();
+    const { contentId } = (await request.json()) as { contentId?: string };
 
     if (!contentId) {
       return NextResponse.json(
@@ -12,12 +12,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { error } = await supabaseAdmin
-      .from('generated_content')
-      .delete()
-      .eq('id', contentId);
-
-    if (error) throw error;
+    const db = await getDB();
+    await db
+      .prepare('DELETE FROM generated_content WHERE id = ?')
+      .bind(contentId)
+      .run();
 
     return NextResponse.json({ success: true });
   } catch (error) {

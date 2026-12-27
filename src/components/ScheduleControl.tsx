@@ -44,12 +44,12 @@ const JOB_LABELS = {
   },
   process_queue: {
     title: 'Queue Processor',
-    description: 'Process queue items with AI (Edge Function)',
+    description: 'Process queue items with Grok 4.20 & FLUX.2 (Cloudflare Worker)',
     icon: '⚡',
   },
   autopost: {
     title: 'Autoposting Schedule',
-    description: 'Automatically post approved content to social media',
+    description: 'Dynamically paced across 6:00 AM ET – 10:00 PM PT',
     icon: '📤',
   },
   facebook_page_creation: {
@@ -259,127 +259,150 @@ export function ScheduleControl({ jobName }: ScheduleControlProps) {
 
       {/* Schedule Configuration */}
       <div className="space-y-6">
-        {/* Time Slots */}
-        <div>
-          <div className="flex items-center justify-between mb-3">
-            <label className="block text-sm font-bold text-gray-700">
-              Schedule Times (enter in UTC) - {scheduleTimes.length} slot
-              {scheduleTimes.length !== 1 ? 's' : ''}
-            </label>
-            <div className="flex gap-2">
-              {scheduleTimes.length > 1 && (
+        {jobName === 'autopost' ? (
+          <div className="p-4 bg-purple-50 rounded-xl border border-purple-200 text-sm text-purple-900">
+            <div className="font-bold mb-1">
+              Dynamic US Waking Window (6:00 AM ET – 10:00 PM PT)
+            </div>
+            <p className="text-purple-800">
+              {batchSize <= 114
+                ? `Posts ~1 item every ${Math.round(1140 / Math.max(1, batchSize))} minutes (${batchSize} posts/day across 19 hours).`
+                : `Posts ${Math.ceil(batchSize / 114)} items every 10 minutes (${batchSize} posts/day across 19 hours).`}
+            </p>
+          </div>
+        ) : jobName === 'process_queue' ? (
+          <div className="p-4 bg-blue-50 rounded-xl border border-blue-200 text-sm text-blue-900">
+            <div className="font-bold mb-1">
+              Continuous Queue Drain (6:00 AM ET – 10:00 PM PT)
+            </div>
+            <p className="text-blue-800">
+              Runs every 10 minutes during active hours whenever items are
+              waiting in the generation queue.
+            </p>
+          </div>
+        ) : (
+          /* Time Slots */
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <label className="block text-sm font-bold text-gray-700">
+                Schedule Times (enter in UTC) - {scheduleTimes.length} slot
+                {scheduleTimes.length !== 1 ? 's' : ''}
+              </label>
+              <div className="flex gap-2">
+                {scheduleTimes.length > 1 && (
+                  <button
+                    onClick={() => setShowAllSlots(!showAllSlots)}
+                    className="px-3 py-1 bg-gray-100 text-gray-700 rounded-lg font-bold hover:bg-gray-200 transition-all duration-300 text-sm"
+                  >
+                    {showAllSlots
+                      ? '▼ Collapse'
+                      : `▶ Show All (${scheduleTimes.length})`}
+                  </button>
+                )}
                 <button
-                  onClick={() => setShowAllSlots(!showAllSlots)}
-                  className="px-3 py-1 bg-gray-100 text-gray-700 rounded-lg font-bold hover:bg-gray-200 transition-all duration-300 text-sm"
+                  onClick={addTimeSlot}
+                  className="px-3 py-1 bg-purple-100 text-purple-700 rounded-lg font-bold hover:bg-purple-200 transition-all duration-300 text-sm"
                 >
-                  {showAllSlots
-                    ? '▼ Collapse'
-                    : `▶ Show All (${scheduleTimes.length})`}
+                  + Add Time
                 </button>
-              )}
-              <button
-                onClick={addTimeSlot}
-                className="px-3 py-1 bg-purple-100 text-purple-700 rounded-lg font-bold hover:bg-purple-200 transition-all duration-300 text-sm"
-              >
-                + Add Time
-              </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {scheduleTimes
+                .slice(0, showAllSlots ? scheduleTimes.length : 1)
+                .map((time, idx) => (
+                  <div
+                    key={idx}
+                    className="p-4 bg-gray-50 rounded-xl border border-gray-200"
+                  >
+                    <div className="flex items-start justify-between mb-3">
+                      <span className="text-sm font-bold text-gray-700">
+                        Slot {idx + 1}
+                      </span>
+                      {scheduleTimes.length > 1 && (
+                        <button
+                          onClick={() => removeTimeSlot(idx)}
+                          className="text-red-500 hover:text-red-700 font-bold text-sm"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Time Picker */}
+                    <div className="flex gap-3 mb-3">
+                      <div className="flex-1">
+                        <input
+                          type="number"
+                          min="0"
+                          max="23"
+                          value={time.hour}
+                          onChange={e =>
+                            updateTimeSlot(idx, {
+                              hour: Math.min(
+                                23,
+                                Math.max(0, parseInt(e.target.value) || 0)
+                              ),
+                            })
+                          }
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm"
+                          placeholder="Hour"
+                        />
+                      </div>
+                      <span className="flex items-center text-xl font-bold text-gray-400">
+                        :
+                      </span>
+                      <div className="flex-1">
+                        <input
+                          type="number"
+                          min="0"
+                          max="59"
+                          value={time.minute}
+                          onChange={e =>
+                            updateTimeSlot(idx, {
+                              minute: Math.min(
+                                59,
+                                Math.max(0, parseInt(e.target.value) || 0)
+                              ),
+                            })
+                          }
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm"
+                          placeholder="Minute"
+                        />
+                      </div>
+                      <div className="flex flex-col items-end text-sm px-2">
+                        <div className="text-gray-900 font-bold">
+                          {String(time.hour).padStart(2, '0')}:
+                          {String(time.minute).padStart(2, '0')} UTC
+                        </div>
+                        <div className="text-gray-500 text-xs">
+                          {getLocalTimeString(time.hour, time.minute)} local
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Days of Week */}
+                    <div className="flex gap-1">
+                      {DAYS.map((day, dayIdx) => (
+                        <button
+                          key={dayIdx}
+                          onClick={() => toggleDay(idx, dayIdx)}
+                          className={`flex-1 py-1.5 rounded-lg font-bold transition-all duration-300 text-xs ${
+                            time.days_of_week.includes(dayIdx)
+                              ? 'bg-purple-500 text-white hover:bg-purple-600'
+                              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
             </div>
           </div>
-
-          <div className="space-y-4">
-            {scheduleTimes
-              .slice(0, showAllSlots ? scheduleTimes.length : 1)
-              .map((time, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 bg-gray-50 rounded-xl border border-gray-200"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <span className="text-sm font-bold text-gray-700">
-                      Slot {idx + 1}
-                    </span>
-                    {scheduleTimes.length > 1 && (
-                      <button
-                        onClick={() => removeTimeSlot(idx)}
-                        className="text-red-500 hover:text-red-700 font-bold text-sm"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Time Picker */}
-                  <div className="flex gap-3 mb-3">
-                    <div className="flex-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="23"
-                        value={time.hour}
-                        onChange={e =>
-                          updateTimeSlot(idx, {
-                            hour: Math.min(
-                              23,
-                              Math.max(0, parseInt(e.target.value) || 0)
-                            ),
-                          })
-                        }
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm"
-                        placeholder="Hour"
-                      />
-                    </div>
-                    <span className="flex items-center text-xl font-bold text-gray-400">
-                      :
-                    </span>
-                    <div className="flex-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max="59"
-                        value={time.minute}
-                        onChange={e =>
-                          updateTimeSlot(idx, {
-                            minute: Math.min(
-                              59,
-                              Math.max(0, parseInt(e.target.value) || 0)
-                            ),
-                          })
-                        }
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm"
-                        placeholder="Minute"
-                      />
-                    </div>
-                    <div className="flex flex-col items-end text-sm px-2">
-                      <div className="text-gray-900 font-bold">
-                        {String(time.hour).padStart(2, '0')}:
-                        {String(time.minute).padStart(2, '0')} UTC
-                      </div>
-                      <div className="text-gray-500 text-xs">
-                        {getLocalTimeString(time.hour, time.minute)} local
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Days of Week */}
-                  <div className="flex gap-1">
-                    {DAYS.map((day, dayIdx) => (
-                      <button
-                        key={dayIdx}
-                        onClick={() => toggleDay(idx, dayIdx)}
-                        className={`flex-1 py-1.5 rounded-lg font-bold transition-all duration-300 text-xs ${
-                          time.days_of_week.includes(dayIdx)
-                            ? 'bg-purple-500 text-white hover:bg-purple-600'
-                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                        }`}
-                      >
-                        {day}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
+        )}
 
         {/* Jitter Configuration */}
         <div>
@@ -412,19 +435,21 @@ export function ScheduleControl({ jobName }: ScheduleControlProps) {
           )}
         </div>
 
-        {/* Batch Size */}
+        {/* Batch Size / Daily Target */}
         <div>
           <label className="block text-sm font-bold text-gray-700 mb-2">
-            Batch Size (items per run)
+            {jobName === 'autopost'
+              ? 'Daily Post Target (posts/day)'
+              : 'Batch Size (items per run)'}
           </label>
           <input
             type="number"
             min="1"
-            max="100"
+            max="500"
             value={batchSize}
             onChange={e =>
               setBatchSize(
-                Math.min(100, Math.max(1, parseInt(e.target.value) || 1))
+                Math.min(500, Math.max(1, parseInt(e.target.value) || 1))
               )
             }
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"

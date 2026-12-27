@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/client';
-
-export const runtime = 'edge';
+import { getDB } from '@/lib/db';
 
 interface UpdateClickRequest {
   click_id: string;
@@ -11,10 +9,9 @@ interface UpdateClickRequest {
 
 export async function POST(request: NextRequest) {
   try {
-    const body: UpdateClickRequest = await request.json();
+    const body = (await request.json()) as UpdateClickRequest;
     const { click_id, time_on_page, scroll_depth } = body;
 
-    // Validate required fields
     if (!click_id) {
       return NextResponse.json(
         { error: 'Missing required field: click_id' },
@@ -22,7 +19,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // At least one metric must be provided
     if (time_on_page === undefined && scroll_depth === undefined) {
       return NextResponse.json(
         { error: 'Must provide at least one metric to update' },
@@ -30,45 +26,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Create Supabase client (uses anon key, RLS allows public inserts/updates)
-    const supabase = createClient();
+    const db = await getDB();
+    const sets: string[] = [];
+    const params: unknown[] = [];
 
-    // Build update object with only provided fields
-    const updateData: Record<string, number> = {};
     if (time_on_page !== undefined) {
-      updateData.time_on_page = Math.floor(time_on_page); // Convert to integer seconds
+      sets.push('time_on_page = ?');
+      params.push(Math.floor(time_on_page));
     }
     if (scroll_depth !== undefined) {
-      updateData.scroll_depth = Math.min(
-        100,
-        Math.max(0, Math.floor(scroll_depth))
-      ); // Clamp to 0-100
+      sets.push('scroll_depth = ?');
+      params.push(Math.min(100, Math.max(0, Math.floor(scroll_depth))));
     }
+    params.push(click_id);
 
-    // Update click record
-    const { error: updateError } = await supabase
-      .from('clicks')
-      .update(updateData)
-      .eq('id', click_id);
+    await db
+      .prepare(`UPDATE clicks SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...params)
+      .run();
 
-    if (updateError) {
-      console.error('[ClickTracker] Error updating click:', updateError);
-      return NextResponse.json(
-        { error: 'Failed to update click' },
-        { status: 500 }
-      );
-    }
-
-    console.log('[ClickTracker] Click updated:', {
-      click_id,
-      time_on_page,
-      scroll_depth,
-    });
-
-    return NextResponse.json({
-      success: true,
-      click_id,
-    });
+    return NextResponse.json({ success: true, click_id });
   } catch (error) {
     console.error('[ClickTracker] Error updating click:', error);
     return NextResponse.json(

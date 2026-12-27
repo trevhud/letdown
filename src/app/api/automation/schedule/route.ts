@@ -1,72 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSessionUser } from '@/lib/auth';
+import { getDB, hydrateSchedule, nowIso, type ScheduleTime } from '@/lib/db';
 
-// Validate cron expression (basic validation)
-function validateCronExpression(cron: string): boolean {
-  const parts = cron.split(' ');
-  if (parts.length !== 5) return false;
-
-  // Validate each part (minute, hour, day, month, day of week)
-  const ranges = [
-    { min: 0, max: 59 }, // minute
-    { min: 0, max: 23 }, // hour
-    { min: 1, max: 31 }, // day of month
-    { min: 1, max: 12 }, // month
-    { min: 0, max: 6 }, // day of week
-  ];
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (part === '*') continue;
-
-    // Handle comma-separated values
-    const values = part.split(',');
-    for (const value of values) {
-      const num = parseInt(value);
-      if (isNaN(num) || num < ranges[i].min || num > ranges[i].max) {
-        return false;
-      }
-    }
-  }
-
-  return true;
-}
-
-// GET /api/automation/schedule?job_name=autopost
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser(request.headers);
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const db = await getDB();
     const jobName = request.nextUrl.searchParams.get('job_name');
 
     if (!jobName) {
-      // Return all schedules
-      const { data, error } = await supabaseAdmin
-        .from('automation_schedules')
-        .select('*')
-        .order('job_name');
-
-      if (error) throw error;
-      return NextResponse.json(data);
+      const { results } = await db
+        .prepare('SELECT * FROM automation_schedules ORDER BY job_name')
+        .all<Record<string, unknown>>();
+      return NextResponse.json(
+        (results || []).map(r => hydrateSchedule(r)).filter(Boolean)
+      );
     }
 
-    // Return specific schedule
-    const { data, error } = await supabaseAdmin
-      .from('automation_schedules')
-      .select('*')
-      .eq('job_name', jobName)
-      .single();
+    const row = await db
+      .prepare('SELECT * FROM automation_schedules WHERE job_name = ? LIMIT 1')
+      .bind(jobName)
+      .first<Record<string, unknown>>();
 
-    if (error) throw error;
-    return NextResponse.json(data);
+    if (!row) {
+      return NextResponse.json(
+        { error: 'Schedule not found' },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(hydrateSchedule(row));
   } catch (error) {
     console.error('Error fetching schedule:', error);
     return NextResponse.json(
@@ -76,30 +42,33 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/automation/schedule
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser(request.headers);
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = (await request.json()) as {
+      job_name?: string;
+      enabled?: boolean;
+      schedule_times?: ScheduleTime[];
+      jitter_enabled?: boolean;
+      jitter_min_seconds?: number;
+      jitter_max_seconds?: number;
+      batch_size?: number;
+    };
+
     const {
       job_name,
       enabled,
-      schedule_times, // Array of {hour, minute, days_of_week}
+      schedule_times,
       jitter_enabled,
       jitter_min_seconds,
       jitter_max_seconds,
       batch_size,
     } = body;
 
-    // Validation
     if (!job_name) {
       return NextResponse.json(
         { error: 'job_name is required' },
@@ -118,7 +87,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate each schedule time
     for (const time of schedule_times) {
       if (typeof time.hour !== 'number' || time.hour < 0 || time.hour > 23) {
         return NextResponse.json(
@@ -152,51 +120,43 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (batch_size && (batch_size < 1 || batch_size > 100)) {
+    if (batch_size && (batch_size < 1 || batch_size > 500)) {
       return NextResponse.json(
-        { error: 'batch_size must be between 1 and 100' },
+        { error: 'batch_size must be between 1 and 500' },
         { status: 400 }
       );
     }
 
-    // Update automation_schedules table
-    const { data: scheduleData, error: updateError } = await supabaseAdmin
-      .from('automation_schedules')
-      .update({
-        enabled,
-        schedule_times,
-        jitter_enabled,
-        jitter_min_seconds,
-        jitter_max_seconds,
-        batch_size,
-        updated_at: new Date().toISOString(),
-        updated_by: user.email,
-      })
-      .eq('job_name', job_name)
-      .select()
-      .single();
+    const db = await getDB();
+    await db
+      .prepare(
+        `UPDATE automation_schedules
+         SET enabled = ?, schedule_times = ?, jitter_enabled = ?,
+             jitter_min_seconds = ?, jitter_max_seconds = ?, batch_size = ?,
+             updated_at = ?, updated_by = ?
+         WHERE job_name = ?`
+      )
+      .bind(
+        enabled ? 1 : 0,
+        JSON.stringify(schedule_times),
+        jitter_enabled ? 1 : 0,
+        jitter_min_seconds ?? 0,
+        jitter_max_seconds ?? 0,
+        batch_size ?? 5,
+        nowIso(),
+        user.email,
+        job_name
+      )
+      .run();
 
-    if (updateError) throw updateError;
-
-    // Update pg_cron schedule via database function
-    const { error: cronError } = await supabaseAdmin.rpc(
-      'update_cron_schedule',
-      {
-        p_job_name: job_name,
-        p_schedule_times: schedule_times,
-        p_enabled: enabled,
-      }
-    );
-
-    if (cronError) {
-      console.error('Error updating pg_cron:', cronError);
-      // Don't fail the request, just log the error
-      // The schedule is still saved in the database
-    }
+    const updated = await db
+      .prepare('SELECT * FROM automation_schedules WHERE job_name = ? LIMIT 1')
+      .bind(job_name)
+      .first<Record<string, unknown>>();
 
     return NextResponse.json({
       success: true,
-      schedule: scheduleData,
+      schedule: hydrateSchedule(updated),
       message: `Schedule updated successfully. ${enabled ? `${schedule_times.length} time slot(s) configured.` : 'Job is now disabled.'}`,
     });
   } catch (error) {

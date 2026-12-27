@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getSessionUser } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { AutonomousModeToggle } from '@/components/AutonomousModeToggle';
 
@@ -7,10 +7,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
 
   // Redirect to login if not authenticated
   if (!user) {

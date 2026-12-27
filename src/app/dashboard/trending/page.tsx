@@ -1,15 +1,18 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, hydrateTopic } from '@/lib/db';
 import Link from 'next/link';
 import { AddTopicForm } from './AddTopicForm';
 import { FetchTrendingButton } from './FetchTrendingButton';
 
+export const dynamic = 'force-dynamic';
+
 export default async function TrendingTopicsPage() {
-  // Fetch recent trending topics
-  const { data: topics } = await supabaseAdmin
-    .from('trending_topics')
-    .select('*')
-    .order('fetched_at', { ascending: false })
-    .limit(50);
+  const db = await getDB();
+  const { results } = await db
+    .prepare('SELECT * FROM trending_topics ORDER BY fetched_at DESC LIMIT 50')
+    .all<Record<string, unknown>>();
+  const topics = (results || [])
+    .map(r => hydrateTopic(r))
+    .filter((t): t is NonNullable<typeof t> => t !== null);
 
   return (
     <div className="max-w-7xl mx-auto">

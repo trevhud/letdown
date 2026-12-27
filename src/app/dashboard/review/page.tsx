@@ -1,16 +1,17 @@
-import { createClient } from '@/lib/supabase/server';
+import { getSessionUser } from '@/lib/auth';
+import { getDB, hydrateContent } from '@/lib/db';
 import { redirect } from 'next/navigation';
 import { ReviewPageClient } from './ReviewPageClient';
+import type { ContentCardData } from '@/components/ContentCard';
+
+export const dynamic = 'force-dynamic';
 
 export default async function ReviewPage({
   searchParams,
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
 
   if (!user) {
     redirect('/login');
@@ -19,28 +20,29 @@ export default async function ReviewPage({
   const params = await searchParams;
   const tab = params.tab || 'pending';
 
-  // Fetch content based on status
-  const statusMap: Record<string, string[]> = {
-    pending: ['pending'],
-    approved: ['approved'],
-    published: ['published'],
+  const statusMap: Record<string, string> = {
+    pending: 'pending',
+    approved: 'approved',
+    published: 'published',
   };
 
-  const statuses = statusMap[tab] || ['pending'];
+  const status = statusMap[tab] || 'pending';
 
-  const { data: content, error } = await supabase
-    .from('generated_content')
-    .select('*, trending_topics(*)')
-    .in('status', statuses)
-    .order('created_at', { ascending: false });
+  const db = await getDB();
+  const { results } = await db
+    .prepare(
+      'SELECT * FROM generated_content WHERE status = ? ORDER BY created_at DESC'
+    )
+    .bind(status)
+    .all<Record<string, unknown>>();
 
-  if (error) {
-    console.error('Error fetching content:', error);
-  }
+  const content = (results || [])
+    .map(r => hydrateContent(r))
+    .filter((c): c is NonNullable<typeof c> => c !== null) as unknown as ContentCardData[];
 
   return (
     <ReviewPageClient
-      initialContent={content || []}
+      initialContent={content}
       initialTab={tab}
       user={user}
     />

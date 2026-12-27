@@ -55,9 +55,13 @@ export function buildContentPrompt(
     ? `\n\nBased on web search results from fact-checking sources:\n${searchContext}${sourcesListText}\n\nCRITICAL: You MUST use URLs from the "AVAILABLE SOURCES" list above. Do NOT generate or modify URLs.`
     : '';
 
+  const today = new Date().toISOString().split('T')[0];
+
   const prompt = `You are creating educational content to teach media literacy by exposing manipulation tactics.
 
-IMPORTANT: The topic below is just INSPIRATION. Do NOT use it word-for-word in your headline. Use the web search results to understand what the real story is about, then create a completely original fabricated headline.
+Today's date: ${today}
+
+IMPORTANT: The topic below is just INSPIRATION. Do NOT use it word-for-word in your headline. Use the web search results to understand what the real story is about today (${today}), then create a completely original fabricated headline grounded in the current moment (never treat former officials as currently in office unless the source story is explicitly about them).
 
 Trending topic (loose inspiration only): "${topic}"
 Political perspective: ${sentiment}-leaning${searchContextText}
@@ -290,7 +294,7 @@ export const FACT_CHECK_DOMAINS = [
  * Shared across both implementations
  */
 export const AI_CONFIG = {
-  model: 'claude-sonnet-4-20250514',
+  model: 'xai/grok-4.20-0309-non-reasoning',
   maxTokens: 2048,
-  temperature: 0.8,
+  temperature: 0.85,
 } as const;

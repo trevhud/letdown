@@ -1,7 +1,20 @@
-import { Database } from '@/../supabase/types';
-
-export type TrendingTopic =
-  Database['public']['Tables']['trending_topics']['Insert'];
+export interface TrendingTopic {
+  id?: string;
+  topic: string;
+  source: string;
+  source_url?: string | null;
+  sentiment_bias?: 'left' | 'right' | 'neutral' | null;
+  sentiment_score?: number | null;
+  engagement_score?: number | null;
+  contention_score?: number | null;
+  contention_type?: string | null;
+  is_debunked?: boolean | null;
+  has_emotional_triggers?: boolean | null;
+  has_absolutes?: boolean | null;
+  has_us_vs_them?: boolean | null;
+  fetched_at?: string | null;
+  created_at?: string | null;
+}
 
 export type SourceType = 'rss' | 'api' | 'scraper';
 

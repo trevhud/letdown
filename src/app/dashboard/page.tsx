@@ -1,16 +1,21 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, hydrateContent } from '@/lib/db';
 import Link from 'next/link';
-import { ContentCard } from '@/components/ContentCard';
+import { ContentCard, type ContentCardData } from '@/components/ContentCard';
 import { ScheduleControl } from '@/components/ScheduleControl';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 
+export const dynamic = 'force-dynamic';
+
 export default async function DashboardPage() {
-  // Fetch pending content for review
-  const { data: pendingContent } = await supabaseAdmin
-    .from('generated_content')
-    .select('*, trending_topics(*)')
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false });
+  const db = await getDB();
+  const { results } = await db
+    .prepare(
+      "SELECT * FROM generated_content WHERE status = 'pending' ORDER BY created_at DESC"
+    )
+    .all<Record<string, unknown>>();
+  const pendingContent = (results || [])
+    .map(r => hydrateContent(r))
+    .filter((c): c is NonNullable<typeof c> => c !== null) as unknown as ContentCardData[];
 
   return (
     <div className="max-w-7xl mx-auto">

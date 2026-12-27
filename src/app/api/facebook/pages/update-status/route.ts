@@ -1,9 +1,12 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = (await request.json()) as {
+      pageId?: string;
+      status?: string;
+    };
     const { pageId, status } = body;
 
     if (!pageId) {
@@ -13,7 +16,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!['active', 'banned', 'rate_limited', 'disabled'].includes(status)) {
+    if (
+      !status ||
+      !['active', 'banned', 'rate_limited', 'disabled'].includes(status)
+    ) {
       return NextResponse.json(
         {
           error:
@@ -23,15 +29,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Update the page's status
-    const { error } = await supabaseAdmin
-      .from('facebook_pages')
-      .update({ status })
-      .eq('page_id', pageId);
-
-    if (error) {
-      throw new Error(`Failed to update status: ${error.message}`);
-    }
+    const db = await getDB();
+    await db
+      .prepare('UPDATE facebook_pages SET status = ? WHERE page_id = ?')
+      .bind(status, pageId)
+      .run();
 
     return NextResponse.json({
       success: true,

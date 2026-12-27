@@ -1,24 +1,26 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, hydrateContent, nowIso } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
   try {
-    const { contentId } = await request.json();
+    const user = await getSessionUser(request.headers);
+    const { contentId } = (await request.json()) as { contentId: string };
+    const db = await getDB();
 
-    const { data, error } = await supabaseAdmin
-      .from('generated_content')
-      .update({
-        status: 'approved',
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: 'admin', // TODO: Get from auth session
-      })
-      .eq('id', contentId)
-      .select()
-      .single();
+    await db
+      .prepare(
+        "UPDATE generated_content SET status = 'approved', reviewed_at = ?, reviewed_by = ? WHERE id = ?"
+      )
+      .bind(nowIso(), user?.email || 'admin', contentId)
+      .run();
 
-    if (error) throw error;
+    const row = await db
+      .prepare('SELECT * FROM generated_content WHERE id = ?')
+      .bind(contentId)
+      .first<Record<string, unknown>>();
 
-    return NextResponse.json({ success: true, content: data });
+    return NextResponse.json({ success: true, content: hydrateContent(row) });
   } catch (error) {
     const err = error as Error;
     return NextResponse.json({ error: err.message }, { status: 500 });

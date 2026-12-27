@@ -1,45 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, hydrateQueueItem, newId, nowIso } from '@/lib/db';
+import { CONFIG } from '@/config/constants';
 import { container } from '@/lib/di-container';
 import { VercelAIContentGenerator } from '@/services/content/VercelAIContentGenerator';
 import { ReplicateImageGenerator } from '@/services/images/ReplicateImageGenerator';
 import { WikimediaImageService } from '@/services/images/WikimediaImageService';
 import { ImageStorageService } from '@/services/storage/ImageStorageService';
 
-// Verify API secret
 function verifyApiSecret(request: NextRequest): boolean {
   const apiSecret = request.headers.get('x-api-secret');
   const expectedSecret = process.env.CRON_SECRET;
-
   if (!expectedSecret) {
     console.warn('[QueueProcessor] CRON_SECRET not configured');
     return false;
   }
-
   return apiSecret === expectedSecret;
 }
 
-// POST /api/automation/jobs/process-queue-item
-// Processes ONE pending queue item - designed to be called repeatedly by pg_cron
 export async function POST(request: NextRequest) {
   try {
-    // Verify API secret
     if (!verifyApiSecret(request)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Get the next pending item with highest priority
-    const { data: queueItem, error: fetchError } = await supabaseAdmin
-      .from('content_generation_queue')
-      .select('*')
-      .eq('status', 'pending')
-      .order('priority', { ascending: false })
-      .order('created_at', { ascending: true })
-      .limit(1)
-      .single();
+    const db = await getDB();
+    const rawItem = await db
+      .prepare(
+        `SELECT * FROM content_generation_queue
+         WHERE status = 'pending'
+         ORDER BY priority DESC, created_at ASC
+         LIMIT 1`
+      )
+      .first<Record<string, unknown>>();
 
-    if (fetchError || !queueItem) {
-      console.log('[QueueProcessor] No pending items in queue');
+    const queueItem = hydrateQueueItem(rawItem);
+    if (!queueItem) {
       return NextResponse.json({
         success: true,
         message: 'No pending items to process',
@@ -47,22 +42,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    console.log(
-      `[QueueProcessor] Processing queue item ${queueItem.id}: ${queueItem.topic}`
-    );
-
-    // Mark as processing
-    await supabaseAdmin
-      .from('content_generation_queue')
-      .update({
-        status: 'processing',
-        started_at: new Date().toISOString(),
-        attempts: (queueItem.attempts || 0) + 1,
-      })
-      .eq('id', queueItem.id);
+    await db
+      .prepare(
+        "UPDATE content_generation_queue SET status = 'processing', started_at = ?, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?"
+      )
+      .bind(nowIso(), queueItem.id)
+      .run();
 
     try {
-      // Get services from DI container
       const contentGen =
         container.resolve<VercelAIContentGenerator>('ContentGenerator');
       const imageGen =
@@ -74,14 +61,11 @@ export async function POST(request: NextRequest) {
         'ImageStorageService'
       );
 
-      // Generate content with AI
-      console.log(`[QueueProcessor] Generating content...`);
       const content = await contentGen.generateContent(
         queueItem.topic,
-        queueItem.sentiment as 'left' | 'right' | 'neutral'
+        queueItem.sentiment
       );
 
-      // Generate and store image
       let permanentImageUrl: string | null = null;
       let imageSource: 'wikimedia' | 'replicate' | null = null;
       let imageLicense: string | null = null;
@@ -89,7 +73,6 @@ export async function POST(request: NextRequest) {
       let imageLicenseUrl: string | null = null;
 
       try {
-        console.log(`[QueueProcessor] Generating image...`);
         if (
           content.image_strategy === 'wikimedia' &&
           content.person_mentioned
@@ -97,7 +80,6 @@ export async function POST(request: NextRequest) {
           const wikimediaImage = await wikimediaService.searchPersonImage(
             content.person_mentioned
           );
-
           if (wikimediaImage) {
             permanentImageUrl = await storageService.downloadAndStore(
               wikimediaImage.url,
@@ -108,10 +90,9 @@ export async function POST(request: NextRequest) {
             imageAttribution = wikimediaImage.attribution;
             imageLicenseUrl = wikimediaImage.licenseUrl;
           } else {
-            // Fallback to AI
             const imagePrompt = await contentGen.generateImagePrompt(
               content.headline,
-              queueItem.sentiment as 'left' | 'right' | 'neutral',
+              queueItem.sentiment,
               content.manipulation_tactics
             );
             const replicateUrl = await imageGen.generateImage(imagePrompt);
@@ -123,10 +104,9 @@ export async function POST(request: NextRequest) {
             imageLicense = 'AI-Generated';
           }
         } else {
-          // AI-generated image
           const imagePrompt = await contentGen.generateImagePrompt(
             content.headline,
-            queueItem.sentiment as 'left' | 'right' | 'neutral',
+            queueItem.sentiment,
             content.manipulation_tactics
           );
           const replicateUrl = await imageGen.generateImage(imagePrompt);
@@ -139,80 +119,73 @@ export async function POST(request: NextRequest) {
         }
       } catch (imageError) {
         console.error(
-          `[QueueProcessor] Image generation failed:`,
+          '[QueueProcessor] Image generation failed:',
           imageError instanceof Error ? imageError.message : 'Unknown error'
         );
-        // Continue without image
       }
 
-      // Check autonomous mode setting
-      const { data: autonomousConfig } = await supabaseAdmin
-        .from('automation_config')
-        .select('value')
-        .eq('key', 'autonomous_mode')
-        .single();
+      const autonomousConfig = await db
+        .prepare("SELECT value FROM automation_config WHERE key = 'autonomous_mode'")
+        .first<{ value: string }>();
 
       const isAutonomous = autonomousConfig?.value === 'true';
       const contentStatus = isAutonomous ? 'approved' : 'pending';
+      const contentId = newId();
+      const now = nowIso();
 
-      console.log(
-        `[QueueProcessor] Autonomous mode: ${isAutonomous ? 'ON' : 'OFF'}, Status: ${contentStatus}`
-      );
+      await db
+        .prepare(
+          `INSERT INTO generated_content (
+             id, topic_id, headline, slug, image_url, image_source,
+             image_license, image_attribution, image_license_url, person_mentioned,
+             sentiment, explainer_text, manipulation_tactics, sources, status,
+             ai_model, ai_provider, ai_temperature, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          contentId,
+          queueItem.topic_id,
+          content.headline,
+          content.slug,
+          permanentImageUrl,
+          imageSource,
+          imageLicense,
+          imageAttribution,
+          imageLicenseUrl,
+          content.person_mentioned || null,
+          queueItem.sentiment,
+          content.explainer_text,
+          JSON.stringify(content.manipulation_tactics || []),
+          JSON.stringify(content.sources || []),
+          contentStatus,
+          CONFIG.AI.activeModel.model,
+          CONFIG.AI.activeModel.provider,
+          CONFIG.AI.temperature,
+          now
+        )
+        .run();
 
-      // Store generated content with status based on autonomous mode
-      console.log(`[QueueProcessor] Storing content...`);
-      const { data: savedContent, error: contentError } = await supabaseAdmin
-        .from('generated_content')
-        .insert({
-          topic_id: queueItem.topic_id,
-          headline: content.headline,
-          slug: content.slug,
-          image_url: permanentImageUrl,
-          image_source: imageSource,
-          image_license: imageLicense,
-          image_attribution: imageAttribution,
-          image_license_url: imageLicenseUrl,
-          person_mentioned: content.person_mentioned,
-          sentiment: queueItem.sentiment,
-          explainer_text: content.explainer_text,
-          manipulation_tactics: content.manipulation_tactics,
-          sources: content.sources,
-          status: contentStatus, // 'approved' if autonomous, 'pending' if review required
-          ai_model: 'claude-sonnet-4-5-20250929',
-          ai_provider: 'anthropic',
-          ai_temperature: 0.8,
-        })
-        .select()
-        .single();
-
-      if (contentError) {
-        throw new Error(`Failed to store content: ${contentError.message}`);
-      }
-
-      // Mark queue item as completed
-      await supabaseAdmin
-        .from('content_generation_queue')
-        .update({
-          status: 'completed',
-          completed_at: new Date().toISOString(),
-          result: {
-            content_id: savedContent.id,
+      await db
+        .prepare(
+          "UPDATE content_generation_queue SET status = 'completed', completed_at = ?, result = ? WHERE id = ?"
+        )
+        .bind(
+          nowIso(),
+          JSON.stringify({
+            content_id: contentId,
             headline: content.headline,
             slug: content.slug,
-          },
-        })
-        .eq('id', queueItem.id);
-
-      console.log(
-        `[QueueProcessor] ✓ Successfully processed: ${content.headline}`
-      );
+          }),
+          queueItem.id
+        )
+        .run();
 
       return NextResponse.json({
         success: true,
         message: 'Queue item processed successfully',
         processed: true,
         queueItemId: queueItem.id,
-        contentId: savedContent.id,
+        contentId,
         headline: content.headline,
       });
     } catch (processingError) {
@@ -220,24 +193,20 @@ export async function POST(request: NextRequest) {
         processingError instanceof Error
           ? processingError.message
           : 'Unknown error';
-
-      console.error(
-        `[QueueProcessor] Error processing ${queueItem.id}:`,
-        errorMessage
-      );
-
-      // Check if we should retry or mark as failed
       const shouldRetry =
         (queueItem.attempts || 0) < (queueItem.max_attempts || 3);
 
-      await supabaseAdmin
-        .from('content_generation_queue')
-        .update({
-          status: shouldRetry ? 'pending' : 'failed',
-          error_message: errorMessage,
-          completed_at: shouldRetry ? null : new Date().toISOString(),
-        })
-        .eq('id', queueItem.id);
+      await db
+        .prepare(
+          'UPDATE content_generation_queue SET status = ?, error_message = ?, completed_at = ? WHERE id = ?'
+        )
+        .bind(
+          shouldRetry ? 'pending' : 'failed',
+          errorMessage,
+          shouldRetry ? null : nowIso(),
+          queueItem.id
+        )
+        .run();
 
       return NextResponse.json({
         success: false,
