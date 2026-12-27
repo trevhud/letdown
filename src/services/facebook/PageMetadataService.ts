@@ -49,7 +49,7 @@ Generate:
    - Appears directly below page name
    - Must be compelling and professional
    - Should convey trustworthiness and authority
-   - Example: "Investigating viral stories and separating fact from fiction since 2025"
+   - Example: "Investigating viral stories and separating fact from fiction"
 
 2. **About Section** (STRICT MAXIMUM 300 characters total):
    - CRITICAL: Count every character including spaces and punctuation
