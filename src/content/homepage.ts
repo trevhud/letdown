@@ -240,6 +240,7 @@ export const HOME_CONTENT: HomeContent = {
     quote:
       'The best way to expose a lie is to tell the truth. The best way to expose the truth is to tell it louder than the lie.',
     links: [
+      { text: 'Stories', href: '/stories' },
       { text: 'Transparency', href: '/transparency' },
       { text: 'Donate', href: '/donate' },
       { text: 'Dashboard', href: '/dashboard' },

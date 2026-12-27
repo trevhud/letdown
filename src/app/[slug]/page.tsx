@@ -5,6 +5,7 @@ import { Metadata } from 'next';
 import Image from 'next/image';
 import { ReviewBanner } from '@/components/ReviewBanner';
 import { ClickTracker } from '@/components/ClickTracker';
+import { ShareButton } from '@/components/ShareButton';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,6 +80,9 @@ export async function generateMetadata({
     title: content.headline,
     description:
       'Warning: You clicked on fake news. Learn how to spot manipulation tactics.',
+    alternates: {
+      canonical: `${baseUrl}/${slug}`,
+    },
     openGraph: {
       title: content.headline,
       description: content.headline, // Use headline as description for maximum effect
@@ -131,8 +135,49 @@ export default async function RevealPage({
       typeof search.utm_variant === 'string' ? search.utm_variant : undefined,
   };
 
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://let-down.org';
+  const pageUrl = `${baseUrl}/${slug}`;
+  const ogImageUrl = content.image_url
+    ? content.image_url.startsWith('http')
+      ? content.image_url
+      : `${baseUrl}${content.image_url}`
+    : undefined;
+
+  const claimReviewJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'ClaimReview',
+    url: pageUrl,
+    claimReviewed: content.headline,
+    datePublished: content.created_at || undefined,
+    author: {
+      '@type': 'Organization',
+      name: 'Letdown',
+      url: baseUrl,
+    },
+    reviewRating: {
+      '@type': 'Rating',
+      ratingValue: 1,
+      bestRating: 5,
+      worstRating: 1,
+      alternateName: 'Fabricated Clickbait (Media Literacy Demonstration)',
+    },
+    itemReviewed: {
+      '@type': 'Claim',
+      name: content.headline,
+      appearance: {
+        '@type': 'CreativeWork',
+        url: pageUrl,
+        ...(ogImageUrl ? { image: ogImageUrl } : {}),
+      },
+    },
+  };
+
   return (
     <main className="min-h-screen bg-gradient-to-br from-slate-50 via-purple-50 to-blue-50">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(claimReviewJsonLd) }}
+      />
       {/* Click Tracking */}
       <ClickTracker contentId={content.id} slug={slug} utmParams={utmParams} />
 
@@ -601,9 +646,7 @@ export default async function RevealPage({
           <p className="text-xl md:text-2xl mb-10 max-w-3xl mx-auto font-light leading-relaxed">
             Share this to help friends and family recognize misinformation
           </p>
-          <button className="bg-white text-purple-700 px-12 py-5 rounded-full text-xl font-black hover:bg-purple-50 hover:scale-105 transition-all duration-300 shadow-2xl">
-            Share This
-          </button>
+          <ShareButton url={pageUrl} headline={content.headline} />
         </div>
       </section>
     </main>

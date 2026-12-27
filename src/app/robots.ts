@@ -1,15 +1,14 @@
 import { MetadataRoute } from 'next';
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_BASE_URL || 'https://letdown.netlify.app';
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://let-down.org';
 
   return {
     rules: [
       {
         userAgent: '*',
-        allow: '/',
-        disallow: ['/dashboard/', '/api/'],
+        allow: ['/', '/api/images/'],
+        disallow: ['/dashboard/', '/api/', '/auth/', '/test-generate'],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,
