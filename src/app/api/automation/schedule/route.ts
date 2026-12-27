@@ -120,9 +120,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (batch_size && (batch_size < 1 || batch_size > 100)) {
+    if (batch_size && (batch_size < 1 || batch_size > 500)) {
       return NextResponse.json(
-        { error: 'batch_size must be between 1 and 100' },
+        { error: 'batch_size must be between 1 and 500' },
         { status: 400 }
       );
     }
