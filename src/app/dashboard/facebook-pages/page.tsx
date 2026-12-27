@@ -1,14 +1,28 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, type FacebookPageRow } from '@/lib/db';
 import Link from 'next/link';
 import FacebookPagesClient from './FacebookPagesClient';
 
+export const dynamic = 'force-dynamic';
+
 export default async function FacebookPagesPage() {
-  // Fetch all Facebook pages
-  const { data: fetchedPages } = await supabaseAdmin
-    .from('facebook_pages')
-    .select(
-      'page_id, page_name, category, sentiment_bias, status, posts_count, created_at, last_post_at'
-    );
+  const db = await getDB();
+  const { results: fetchedPages } = await db
+    .prepare(
+      'SELECT page_id, page_name, category, sentiment_bias, status, posts_count, created_at, last_post_at FROM facebook_pages'
+    )
+    .all<
+      Pick<
+        FacebookPageRow,
+        | 'page_id'
+        | 'page_name'
+        | 'category'
+        | 'sentiment_bias'
+        | 'status'
+        | 'posts_count'
+        | 'created_at'
+        | 'last_post_at'
+      >
+    >();
 
   // Sort: active pages first, then by creation date
   const pages = fetchedPages?.sort((a, b) => {

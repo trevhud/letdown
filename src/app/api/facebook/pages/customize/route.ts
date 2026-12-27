@@ -1,32 +1,11 @@
 import { container } from '@/lib/di-container';
 import { PageCreationOrchestrator } from '@/services/facebook/PageCreationOrchestrator';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, type FacebookPageRow } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
 
-/**
- * POST /api/facebook/pages/customize
- *
- * Customize an existing Facebook page with AI-generated content:
- * - Profile picture, cover photo, featured photos
- * - Metadata (bio, description, contact info)
- * - Welcome post + 3 initial posts
- *
- * Request body:
- * {
- *   "page_id": "123456789" // Facebook page ID
- * }
- *
- * Response:
- * {
- *   "success": true,
- *   "pageId": "123456789",
- *   "pageName": "Example Page",
- *   "accessToken": "..."
- * }
- */
 export async function POST(request: NextRequest) {
   try {
-    const { page_id } = await request.json();
+    const { page_id } = (await request.json()) as { page_id?: string };
 
     if (!page_id) {
       return NextResponse.json(
@@ -35,28 +14,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Fetch page from database
-    const { data: page, error: fetchError } = await supabaseAdmin
-      .from('facebook_pages')
-      .select('page_id, page_name, access_token, category, status')
-      .eq('page_id', page_id)
-      .eq('status', 'active')
-      .single();
+    const db = await getDB();
+    const page = await db
+      .prepare(
+        "SELECT page_id, page_name, access_token, category, status FROM facebook_pages WHERE page_id = ? AND status = 'active' LIMIT 1"
+      )
+      .bind(page_id)
+      .first<
+        Pick<
+          FacebookPageRow,
+          'page_id' | 'page_name' | 'access_token' | 'category' | 'status'
+        >
+      >();
 
-    if (fetchError || !page) {
+    if (!page) {
       return NextResponse.json(
         { error: `Page not found: ${page_id}` },
         { status: 404 }
       );
     }
 
-    // Get orchestrator from DI container
     const orchestrator = container.resolve<PageCreationOrchestrator>(
       'PageCreationOrchestrator'
     );
 
-    // Customize the page
-    console.log(`API: Customizing page ${page.page_name} (${page_id})`);
     const result = await orchestrator.customizeExistingPage(
       page.page_id,
       page.page_name,

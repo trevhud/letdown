@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ContentCard, ContentCardData } from '@/components/ContentCard';
-import type { User } from '@supabase/supabase-js';
+import type { AuthUser } from '@/lib/auth';
 
 interface ReviewPageClientProps {
   initialContent: ContentCardData[];
   initialTab: string;
-  user: User;
+  user: AuthUser;
 }
 
 export function ReviewPageClient({

@@ -1,11 +1,14 @@
 import { container } from '@/lib/di-container';
 import { FacebookPoster } from '@/services/social/FacebookPoster';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
   try {
-    const { contentId, pageId } = await request.json();
+    const { contentId, pageId } = (await request.json()) as {
+      contentId?: string;
+      pageId?: string;
+    };
 
     if (!contentId) {
       return NextResponse.json(
@@ -14,10 +17,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get FacebookPoster from DI container
     const fbPoster = container.resolve<FacebookPoster>('FacebookPoster');
-
-    // Post to Facebook
     const result = await fbPoster.post({ contentId, pageId });
 
     if (!result.success) {
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { postId } = await request.json();
+    const { postId } = (await request.json()) as { postId?: string };
 
     if (!postId) {
       return NextResponse.json(
@@ -50,18 +50,20 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // Get the post from database
-    const { data: post, error: fetchError } = await supabaseAdmin
-      .from('posts')
-      .select('platform_post_id, page_id, platform')
-      .eq('id', postId)
-      .single();
+    const db = await getDB();
+    const post = await db
+      .prepare('SELECT platform_post_id, page_id, platform FROM posts WHERE id = ?')
+      .bind(postId)
+      .first<{
+        platform_post_id: string | null;
+        page_id: string | null;
+        platform: string;
+      }>();
 
-    if (fetchError || !post) {
+    if (!post) {
       return NextResponse.json({ error: 'Post not found' }, { status: 404 });
     }
 
-    // Only support Facebook for now
     if (post.platform !== 'facebook') {
       return NextResponse.json(
         { error: 'Only Facebook posts can be deleted via API' },
@@ -76,21 +78,18 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // Get the Facebook page access token
-    const { data: page, error: pageError } = await supabaseAdmin
-      .from('facebook_pages')
-      .select('access_token')
-      .eq('page_id', post.page_id)
-      .single();
+    const page = await db
+      .prepare('SELECT access_token FROM facebook_pages WHERE page_id = ?')
+      .bind(post.page_id)
+      .first<{ access_token: string }>();
 
-    if (pageError || !page) {
+    if (!page) {
       return NextResponse.json(
         { error: 'Facebook page not found' },
         { status: 404 }
       );
     }
 
-    // Delete from Facebook
     const response = await fetch(
       `https://graph.facebook.com/v21.0/${post.platform_post_id}`,
       {
@@ -102,28 +101,14 @@ export async function DELETE(request: NextRequest) {
     );
 
     if (!response.ok) {
-      const fbError = await response.json();
-      console.error('Facebook delete error:', fbError);
+      const fbError = (await response.json()) as { error?: { message?: string } };
       return NextResponse.json(
         { error: fbError.error?.message || 'Failed to delete from Facebook' },
         { status: response.status }
       );
     }
 
-    // Delete from our database
-    const { error: deleteError } = await supabaseAdmin
-      .from('posts')
-      .delete()
-      .eq('id', postId);
-
-    if (deleteError) {
-      console.error('Database delete error:', deleteError);
-      return NextResponse.json(
-        { error: 'Failed to delete from database' },
-        { status: 500 }
-      );
-    }
-
+    await db.prepare('DELETE FROM posts WHERE id = ?').bind(postId).run();
     return NextResponse.json({ success: true });
   } catch (error) {
     const err = error as Error;

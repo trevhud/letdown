@@ -1,62 +1,6 @@
 import Link from 'next/link';
 import Image from 'next/image';
-import { readFileSync } from 'fs';
-import { join } from 'path';
-import yaml from 'js-yaml';
-
-type HomeContent = {
-  hero: {
-    title: string;
-    tagline: string;
-    description: string;
-    cta: string;
-  };
-  what_is_letdown: {
-    title: string;
-    paragraphs: string[];
-    bullets: string[];
-  };
-  mission: {
-    title: string;
-    intro: string;
-    pillars: Array<{ title: string; description: string; color: string }>;
-  };
-  why_now: {
-    title: string;
-    content: Array<{ text: string; bold?: boolean; continuation?: string }>;
-  };
-  how_it_works: {
-    title: string;
-    steps: Array<{
-      number: number;
-      title: string;
-      description: string;
-      color: string;
-    }>;
-  };
-  inspired_by: {
-    title: string;
-    intro: string;
-    websites: Array<{
-      name: string;
-      url: string;
-      description: string;
-      logo: string;
-    }>;
-  };
-  support: {
-    title: string;
-    description: string;
-    breakdown_title: string;
-    breakdown: Array<{ percentage: number; category: string }>;
-  };
-  footer: {
-    title: string;
-    tagline: string;
-    quote: string;
-    links: Array<{ text: string; href: string }>;
-  };
-};
+import { HOME_CONTENT } from '@/content/homepage';
 
 const colorMap: Record<string, string> = {
   blue: 'text-blue-600',
@@ -74,14 +18,8 @@ const bgColorMap: Record<string, string> = {
   yellow: 'bg-yellow-500',
 };
 
-function getHomeContent(): HomeContent {
-  const filePath = join(process.cwd(), 'src', 'content', 'homepage.yaml');
-  const fileContents = readFileSync(filePath, 'utf8');
-  return yaml.load(fileContents) as HomeContent;
-}
-
 export default function Home() {
-  const content = getHomeContent();
+  const content = HOME_CONTENT;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-purple-50 to-blue-50">

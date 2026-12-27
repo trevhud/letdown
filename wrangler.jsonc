@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "letdown",
+  "account_id": "2561eca80a460e896b27c0d5f7f0ef2f",
+  "main": "custom-worker.ts",
+  "compatibility_date": "2026-12-22",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "let-down.org/*", "zone_name": "let-down.org" },
+    { "pattern": "www.let-down.org/*", "zone_name": "let-down.org" }
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
+  "vars": {
+    "NEXT_PUBLIC_BASE_URL": "https://let-down.org",
+    "BETTER_AUTH_URL": "https://let-down.org"
+  },
+  // All AI calls (Grok, Clef 2, DeepSeek, FLUX.2) route through Cloudflare AI Gateway Unified Billing.
+  "ai": { "binding": "AI" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "letdown",
+      "database_id": "1f6f1d80-46e6-491a-9c14-b3f307ef9bf9",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "IMAGES",
+      "bucket_name": "letdown-images"
+    }
+  ],
+  "triggers": {
+    // Runs every 10 minutes; checks automation_schedules in D1 and dispatches enabled due jobs.
+    // All schedules are imported disabled (enabled=0) until explicitly turned on in the dashboard.
+    "crons": ["*/10 * * * *"]
+  }
+}

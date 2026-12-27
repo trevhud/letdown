@@ -1,24 +1,18 @@
 import { injectable } from 'tsyringe';
 import Stripe from 'stripe';
 import { IDonationService } from '../interfaces/IDonationService';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB, newId, nowIso } from '@/lib/db';
 
 @injectable()
 export class StripeDonationService implements IDonationService {
-  private stripe: Stripe;
-  private webhookSecret: string;
-
-  constructor() {
+  private getStripe(): Stripe {
     const secretKey = process.env.STRIPE_SECRET_KEY;
     if (!secretKey) {
       throw new Error('STRIPE_SECRET_KEY is not configured');
     }
-
-    this.stripe = new Stripe(secretKey, {
+    return new Stripe(secretKey, {
       apiVersion: '2024-12-18.acacia' as Stripe.LatestApiVersion,
     });
-
-    this.webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
   }
 
   async createCheckoutSession(
@@ -27,16 +21,16 @@ export class StripeDonationService implements IDonationService {
     successUrl?: string,
     cancelUrl?: string
   ): Promise<Stripe.Checkout.Session> {
-    // Validate amount (minimum $1, maximum $10,000)
     if (amount < 100 || amount > 1000000) {
       throw new Error(
         'Invalid donation amount. Must be between $1 and $10,000.'
       );
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
+    const stripe = this.getStripe();
+    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3005';
 
-    const session = await this.stripe.checkout.sessions.create({
+    const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
       line_items: [
@@ -59,18 +53,17 @@ export class StripeDonationService implements IDonationService {
       metadata: {
         postId: postId || '',
       },
-      // Optional: collect customer email
-      customer_email: undefined, // Let Stripe collect it during checkout
+      customer_email: undefined,
     });
 
-    // Create pending donation record
-    await supabaseAdmin.from('donations').insert({
-      stripe_session_id: session.id,
-      amount,
-      currency: 'usd',
-      status: 'pending',
-      post_id: postId || null,
-    });
+    const db = await getDB();
+    await db
+      .prepare(
+        `INSERT INTO donations (id, stripe_session_id, amount, currency, status, post_id, created_at)
+         VALUES (?, ?, ?, 'usd', 'pending', ?, ?)`
+      )
+      .bind(newId(), session.id, amount, postId || null, nowIso())
+      .run();
 
     return session;
   }
@@ -79,17 +72,17 @@ export class StripeDonationService implements IDonationService {
     payload: string | Buffer,
     signature: string
   ): Stripe.Event {
-    if (!this.webhookSecret) {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
+    if (!webhookSecret) {
       throw new Error('STRIPE_WEBHOOK_SECRET is not configured');
     }
 
     try {
-      const event = this.stripe.webhooks.constructEvent(
+      return this.getStripe().webhooks.constructEvent(
         payload,
         signature,
-        this.webhookSecret
+        webhookSecret
       );
-      return event;
     } catch (error) {
       const err = error as Error;
       console.error('Webhook signature verification failed:', err.message);
@@ -101,40 +94,38 @@ export class StripeDonationService implements IDonationService {
     session: Stripe.Checkout.Session
   ): Promise<void> {
     console.log('Processing successful checkout:', session.id);
+    const db = await getDB();
 
-    const { data: existingDonation } = await supabaseAdmin
-      .from('donations')
-      .select('*')
-      .eq('stripe_session_id', session.id)
-      .single();
+    const existingDonation = await db
+      .prepare('SELECT id FROM donations WHERE stripe_session_id = ?')
+      .bind(session.id)
+      .first<{ id: string }>();
 
     if (!existingDonation) {
-      console.warn('No pending donation found for session:', session.id);
-      // Create it anyway (in case webhook arrived before our API created it)
-      await supabaseAdmin.from('donations').insert({
-        stripe_session_id: session.id,
-        amount: session.amount_total || 0,
-        currency: session.currency || 'usd',
-        status: 'completed',
-        donor_email: session.customer_details?.email || null,
-        post_id: session.metadata?.postId || null,
-      });
+      await db
+        .prepare(
+          `INSERT INTO donations (id, stripe_session_id, amount, currency, status, donor_email, post_id, created_at)
+           VALUES (?, ?, ?, ?, 'completed', ?, ?, ?)`
+        )
+        .bind(
+          newId(),
+          session.id,
+          session.amount_total || 0,
+          session.currency || 'usd',
+          session.customer_details?.email || null,
+          session.metadata?.postId || null,
+          nowIso()
+        )
+        .run();
       return;
     }
 
-    // Update existing donation to completed
-    const { error } = await supabaseAdmin
-      .from('donations')
-      .update({
-        status: 'completed',
-        donor_email: session.customer_details?.email || null,
-      })
-      .eq('stripe_session_id', session.id);
-
-    if (error) {
-      console.error('Failed to update donation:', error);
-      throw new Error(`Failed to update donation: ${error.message}`);
-    }
+    await db
+      .prepare(
+        "UPDATE donations SET status = 'completed', donor_email = ? WHERE stripe_session_id = ?"
+      )
+      .bind(session.customer_details?.email || null, session.id)
+      .run();
 
     console.log('✓ Donation marked as completed:', session.id);
   }

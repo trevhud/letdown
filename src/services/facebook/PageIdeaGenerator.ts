@@ -1,7 +1,7 @@
-import { generateObject } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
 import { z } from 'zod';
 import { injectable } from 'tsyringe';
+import { runStructuredJson } from '@/lib/ai-gateway';
+import { CONFIG } from '@/config/constants';
 
 // Zod schema for page idea
 const pageIdeaSchema = z.object({
@@ -106,11 +106,13 @@ Generate:
 
 4. **Sentiment Bias**: Must be "${sentimentBias}"`;
 
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: pageIdeaSchema,
+    const { object } = await runStructuredJson({
       prompt,
-      temperature: 0.9, // Higher temperature for more variety
+      schema: pageIdeaSchema,
+      schemaHint:
+        '{ "name": "string", "category": "Media/News Company", "description": "string", "sentiment_bias": "left" | "right" }',
+      model: CONFIG.AI.activeModel.model,
+      temperature: 0.9,
     });
 
     return object;
@@ -160,10 +162,12 @@ For EACH page, provide:
 3. **Description** (max 255 chars): Reinforces partisan identity, appeals to base
 4. **Sentiment Bias**: "left" or "right"`;
 
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: pagePairSchema,
+    const { object } = await runStructuredJson({
       prompt,
+      schema: pagePairSchema,
+      schemaHint:
+        '{ "left": { "name": "string", "category": "Media/News Company", "description": "string", "sentiment_bias": "left" }, "right": { "name": "string", "category": "Media/News Company", "description": "string", "sentiment_bias": "right" } }',
+      model: CONFIG.AI.activeModel.model,
       temperature: 0.9,
     });
 

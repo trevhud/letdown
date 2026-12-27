@@ -1,6 +1,6 @@
 import { injectable, inject } from 'tsyringe';
-import { Page, Locator } from 'playwright';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { Page, Locator } from 'playwright';
+import { getDB, newId, nowIso } from '@/lib/db';
 import { PageMetadataService } from './PageMetadataService';
 import { ReplicateImageGenerator } from '../images/ReplicateImageGenerator';
 import { PageCustomizationService } from './PageCustomizationService';
@@ -29,7 +29,6 @@ export interface PageCreationResult {
  */
 @injectable()
 export class PageCreationOrchestrator {
-  private supabase: SupabaseClient;
   private systemUserToken: string;
   private appScopedUserId: string;
   private businessId: string;
@@ -42,28 +41,9 @@ export class PageCreationOrchestrator {
     private customizationService: PageCustomizationService,
     @inject(WelcomePostService) private welcomePostService: WelcomePostService
   ) {
-    // Initialize Supabase client
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !supabaseKey) {
-      throw new Error('Missing Supabase environment variables');
-    }
-
-    this.supabase = createClient(supabaseUrl, supabaseKey);
-
-    // Get Facebook credentials
-    const businessId = process.env.FACEBOOK_BUSINESS_ID;
-    const systemUserToken = process.env.FACEBOOK_SYSTEM_USER_TOKEN;
-    const appScopedUserId = process.env.FACEBOOK_APP_SCOPED_ID;
-
-    if (!businessId || !systemUserToken || !appScopedUserId) {
-      throw new Error('Missing Facebook environment variables');
-    }
-
-    this.businessId = businessId;
-    this.systemUserToken = systemUserToken;
-    this.appScopedUserId = appScopedUserId;
+    this.businessId = process.env.FACEBOOK_BUSINESS_ID || '';
+    this.systemUserToken = process.env.FACEBOOK_SYSTEM_USER_TOKEN || '';
+    this.appScopedUserId = process.env.FACEBOOK_APP_SCOPED_ID || '';
   }
 
   /**
@@ -176,10 +156,11 @@ export class PageCreationOrchestrator {
 
       // Update posts_count in database
       console.log('  → Updating database...');
-      await this.supabase
-        .from('facebook_pages')
-        .update({ posts_count: 4 }) // 1 welcome + 3 initial
-        .eq('page_id', pageId);
+      const db = await getDB();
+      await db
+        .prepare('UPDATE facebook_pages SET posts_count = 4 WHERE page_id = ?')
+        .bind(pageId)
+        .run();
 
       console.log(`\n✅ Page "${pageName}" fully customized!`);
 
@@ -845,25 +826,27 @@ export class PageCreationOrchestrator {
     accessToken: string;
   }): Promise<boolean> {
     try {
-      const { error } = await this.supabase.from('facebook_pages').upsert(
-        {
-          page_id: data.pageId,
-          page_name: data.pageName,
-          access_token: data.accessToken,
-          category: data.category,
-          status: 'active',
-          posts_count: 3, // Welcome post + 3 initial posts
-          posts_today: 0,
-        },
-        {
-          onConflict: 'page_id',
-        }
-      );
-
-      if (error) {
-        console.error(`  ❌ Database error:`, error.message);
-        return false;
-      }
+      const db = await getDB();
+      await db
+        .prepare(
+          `INSERT INTO facebook_pages (
+             id, page_id, page_name, access_token, category, status,
+             posts_count, posts_today, created_at
+           ) VALUES (?, ?, ?, ?, ?, 'active', 3, 0, ?)
+           ON CONFLICT(page_id) DO UPDATE SET
+             page_name = excluded.page_name,
+             access_token = excluded.access_token,
+             category = excluded.category`
+        )
+        .bind(
+          newId(),
+          data.pageId,
+          data.pageName,
+          data.accessToken,
+          data.category,
+          nowIso()
+        )
+        .run();
 
       console.log(`  ✅ Inserted into database`);
       return true;

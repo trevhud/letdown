@@ -1,46 +1,46 @@
 import { injectable } from 'tsyringe';
-import { generateObject } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
-import { z } from 'zod';
 import { TrendingTopic } from '@/services/interfaces/ITrendingService';
+import {
+  runClefDecision,
+  type ClefChoiceAnswer,
+  type ClefNoulAnswer,
+  type ClefScoreAnswer,
+} from '@/lib/ai-gateway';
 
-const contentionAnalysisSchema = z.object({
-  contention_score: z
-    .number()
-    .min(0)
-    .max(100)
-    .describe(
-      'How contentious/sensational is this topic? 0=boring, 100=extremely provocative'
-    ),
-  contention_type: z
-    .enum(['clickbait', 'conspiracy', 'partisan', 'mainstream', 'neutral'])
-    .describe('Type of contention'),
-  has_emotional_triggers: z
-    .boolean()
-    .describe('Does it use emotional language (OUTRAGE, SHOCKING, etc)?'),
-  has_absolutes: z
-    .boolean()
-    .describe('Does it use absolutes (ALWAYS, NEVER, EVERYONE, NO ONE)?'),
-  has_us_vs_them: z.boolean().describe('Does it create us-vs-them framing?'),
-  explanation: z.string().describe('Brief explanation of the contention score'),
-});
+export interface ContentionAnalysis {
+  contention_score: number;
+  contention_type:
+    | 'clickbait'
+    | 'conspiracy'
+    | 'partisan'
+    | 'mainstream'
+    | 'neutral';
+  has_emotional_triggers: boolean;
+  has_absolutes: boolean;
+  has_us_vs_them: boolean;
+  explanation: string;
+}
 
-export type ContentionAnalysis = z.infer<typeof contentionAnalysisSchema>;
+const VALID_TYPES = new Set([
+  'clickbait',
+  'conspiracy',
+  'partisan',
+  'mainstream',
+  'neutral',
+]);
 
 @injectable()
 export class ContentionFilter {
   /**
-   * Score topics by contention/sensationalism
-   * Uses AI to detect clickbait signals, emotional triggers, absolutes
+   * Score topics by contention/sensationalism using Cloudflare Clef 2 decision model.
    */
   async scoreContention(
     topics: TrendingTopic[]
   ): Promise<
     Array<TrendingTopic & { contention_analysis: ContentionAnalysis }>
   > {
-    console.log(`\nScoring contention for ${topics.length} topics...`);
+    console.log(`\nScoring contention for ${topics.length} topics via Clef 2...`);
 
-    // Process in parallel batches of 10
     const BATCH_SIZE = 10;
     const scoredTopics: Array<
       TrendingTopic & { contention_analysis: ContentionAnalysis }
@@ -48,18 +48,9 @@ export class ContentionFilter {
 
     for (let i = 0; i < topics.length; i += BATCH_SIZE) {
       const batch = topics.slice(i, i + BATCH_SIZE);
-      console.log(
-        `Processing contention batch ${Math.floor(i / BATCH_SIZE) + 1} (${batch.length} topics)...`
-      );
-
       const batchPromises = batch.map(async topic => {
         try {
           const analysis = await this.analyzeContention(topic.topic);
-
-          console.log(
-            `"${topic.topic}" - Score: ${analysis.contention_score}, Type: ${analysis.contention_type}`
-          );
-
           return {
             ...topic,
             contention_analysis: analysis,
@@ -69,7 +60,6 @@ export class ContentionFilter {
             `Contention analysis error for "${topic.topic}":`,
             error
           );
-          // Default to neutral on error
           return {
             ...topic,
             contention_analysis: {
@@ -78,7 +68,7 @@ export class ContentionFilter {
               has_emotional_triggers: false,
               has_absolutes: false,
               has_us_vs_them: false,
-              explanation: 'Error during analysis, defaulted to neutral',
+              explanation: 'Error during Clef 2 analysis, defaulted to neutral',
             },
           };
         }
@@ -88,90 +78,99 @@ export class ContentionFilter {
       scoredTopics.push(...batchResults);
     }
 
-    console.log(
-      `Contention scoring complete: ${scoredTopics.length} topics scored`
-    );
-
     return scoredTopics;
   }
 
-  /**
-   * Filter topics by minimum contention score
-   */
   filterByContention(
     topics: Array<TrendingTopic & { contention_analysis: ContentionAnalysis }>,
     minScore: number = 60
   ): Array<TrendingTopic & { contention_analysis: ContentionAnalysis }> {
-    const filtered = topics.filter(
+    return topics.filter(
       t => t.contention_analysis.contention_score >= minScore
     );
-    console.log(
-      `Filtered ${topics.length} → ${filtered.length} topics (min score: ${minScore})`
-    );
-    return filtered;
   }
 
-  /**
-   * Filter topics by contention type
-   */
   filterByType(
     topics: Array<TrendingTopic & { contention_analysis: ContentionAnalysis }>,
     allowedTypes: string[]
   ): Array<TrendingTopic & { contention_analysis: ContentionAnalysis }> {
-    const filtered = topics.filter(t =>
+    return topics.filter(t =>
       allowedTypes.includes(t.contention_analysis.contention_type)
     );
-    console.log(
-      `Filtered by type (allowed: ${allowedTypes.join(', ')}): ${topics.length} → ${filtered.length} topics`
-    );
-    return filtered;
   }
 
-  /**
-   * Use AI to analyze contention level
-   */
   private async analyzeContention(topic: string): Promise<ContentionAnalysis> {
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: contentionAnalysisSchema,
-      prompt: `Analyze this trending topic for contention and sensationalism:
-
-Topic: "${topic}"
-
-Score the topic from 0-100 based on how contentious/sensational it is:
-
-**High Contention (70-100):**
-- Uses ALL CAPS or excessive punctuation (!!!)
-- Emotional triggers: OUTRAGE, SHOCKING, DEVASTATING, BETRAYAL, etc.
-- Absolutes: ALWAYS, NEVER, EVERYONE, NO ONE
-- Us-vs-them framing: "THEY don't want you to know..."
-- Conspiracy language: "The truth about...", "What THEY won't tell you"
-- Partisan clickbait: "Liberals/Conservatives HATE this..."
-- Fear-mongering: "This will DESTROY...", "The END of..."
-
-**Medium Contention (40-70):**
-- Controversial but factual: "Trump indicted", "Biden proposes tax increase"
-- Divisive policy debates: abortion, guns, immigration
-- Cultural flashpoints: DEI, trans rights, religious freedom
-- Economic anxiety: inflation, layoffs, recession fears
-
-**Low Contention (0-40):**
-- Neutral news: weather, sports scores, celebrity births
-- Procedural updates: bill passes committee, hearing scheduled
-- Human interest: heartwarming story, local event
-- Scientific discoveries (unless controversial)
-
-Identify the type of contention:
-- **clickbait**: Designed to provoke clicks with emotional manipulation
-- **conspiracy**: Alternative narratives, "what they don't want you to know"
-- **partisan**: Clearly left or right-leaning framing
-- **mainstream**: Controversial but from mainstream sources
-- **neutral**: Not particularly contentious
-
-Be realistic - most topics should score 30-70. Only truly sensational clickbait should get 80+.`,
-      temperature: 0.3,
+    const res = await runClefDecision({
+      state: `Trending news/social media topic headline: "${topic}"`,
+      questions: {
+        contention_level: {
+          type: 'score',
+          instructions:
+            'Rate how contentious, sensational, or clickbaity this topic is.',
+          criteria: [
+            'Completely neutral, routine, or boring news (weather, sports, procedural updates)',
+            'Mildly interesting mainstream news with low emotional charge',
+            'Moderately controversial policy debate, cultural flashpoint, or economic anxiety',
+            'Strongly partisan, provocative, or emotionally charged framing',
+            'Extreme ragebait, conspiracy language, ALL CAPS, or sensationalist fear-mongering',
+          ],
+        },
+        contention_type: {
+          type: 'choice',
+          instructions: 'Classify the primary contention style of this topic.',
+          criteria: {
+            clickbait:
+              'Designed to provoke clicks with emotional manipulation or exaggerated claims',
+            conspiracy:
+              'Alternative narratives, secret plots, or "what they do not want you to know"',
+            partisan: 'Clearly left-leaning or right-leaning political framing',
+            mainstream:
+              'Controversial subject reported in straightforward mainstream news style',
+            neutral: 'Not particularly contentious or political',
+          },
+        },
+        has_emotional_triggers: {
+          type: 'noul',
+          instructions:
+            'Does this topic use strong emotional trigger words (e.g., OUTRAGE, SHOCKING, DEVASTATING, BETRAYAL, DESTROY)?',
+        },
+        has_absolutes: {
+          type: 'noul',
+          instructions:
+            'Does this topic use absolute language (e.g., ALWAYS, NEVER, EVERYONE, NO ONE, ALL)?',
+        },
+        has_us_vs_them: {
+          type: 'noul',
+          instructions:
+            'Does this topic create an us-vs-them framing pitting one group against another?',
+        },
+      },
     });
 
-    return object;
+    const scoreAns = res.answers.contention_level as ClefScoreAnswer;
+    const typeAns = res.answers.contention_type as ClefChoiceAnswer;
+    const emotionalAns = res.answers.has_emotional_triggers as ClefNoulAnswer;
+    const absolutesAns = res.answers.has_absolutes as ClefNoulAnswer;
+    const usVsThemAns = res.answers.has_us_vs_them as ClefNoulAnswer;
+
+    // Rubric has 5 levels (0..4) -> map linearly to 0..100
+    const rawScore = Number(scoreAns?.score ?? 2);
+    const contentionScore = Math.max(
+      0,
+      Math.min(100, Math.round((rawScore / 4) * 100))
+    );
+    const rawType = typeAns?.choice || 'neutral';
+    const contentionType = VALID_TYPES.has(rawType)
+      ? (rawType as ContentionAnalysis['contention_type'])
+      : 'neutral';
+
+    return {
+      contention_score: contentionScore,
+      contention_type: contentionType,
+      has_emotional_triggers: Number(emotionalAns?.noul ?? 0) >= 0.5,
+      has_absolutes: Number(absolutesAns?.noul ?? 0) >= 0.5,
+      has_us_vs_them: Number(usVsThemAns?.noul ?? 0) >= 0.5,
+      explanation: `Clef 2 decision: ${contentionType} (score ${contentionScore}/100)`,
+    };
   }
 }

@@ -1,5 +1,3 @@
-import { generateText, generateObject } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
 import { z } from 'zod';
 import { inject, injectable } from 'tsyringe';
 import { IWebSearchProvider } from '../interfaces/IWebSearchProvider';
@@ -19,17 +17,13 @@ import {
   ProcessingStage,
   logError,
 } from '@/lib/error-handling-shared';
+import { runChatText, runStructuredJson } from '@/lib/ai-gateway';
 
-// Zod schema for structured AI output
 const contentSchema = z.object({
   headline: z
     .string()
     .describe('Provocative clickbait headline (max 15 words)'),
-  slug: z
-    .string()
-    .describe(
-      'URL-safe slug (e.g., "you-wont-believe-what-biden-just-banned")'
-    ),
+  slug: z.string().describe('URL-safe slug'),
   explainer_text: z
     .string()
     .describe('Balanced, factual explanation (200-300 words)'),
@@ -41,32 +35,26 @@ const contentSchema = z.object({
       z.object({
         title: z.string(),
         url: z.string().url(),
-        source: z
-          .string()
-          .describe(
-            'Source organization (e.g., "Reuters", "AP News", "FactCheck.org")'
-          ),
+        source: z.string(),
         credibility: z.enum(['high', 'medium', 'low']),
       })
     )
     .describe('Relevant fact-checking sources from web search'),
-  image_strategy: z
-    .enum(['wikimedia', 'ai-generated'])
-    .describe(
-      'Whether to use a real photo from Wikimedia Commons or generate an AI image'
-    ),
-  person_mentioned: z
-    .string()
-    .nullable()
-    .describe(
-      'Full name of specific public figure/politician mentioned in headline, or null if none'
-    ),
-  image_prompt: z
-    .string()
-    .describe(
-      'Dramatic, sensationalist image prompt that looks like clickbait fake news - use emotional visuals, dramatic lighting, urgent imagery'
-    ),
+  image_strategy: z.enum(['wikimedia', 'ai-generated']),
+  person_mentioned: z.string().nullable(),
+  image_prompt: z.string(),
 });
+
+const CONTENT_SCHEMA_HINT = `{
+  "headline": "string (max 15 words, absurdly provocative partisan clickbait)",
+  "slug": "string (lowercase-hyphenated-url-slug)",
+  "explainer_text": "string (200-300 words, calm factual media-literacy reveal)",
+  "manipulation_tactics": ["string", "string", "string"],
+  "sources": [{ "title": "string", "url": "https://...", "source": "string", "credibility": "high" }],
+  "image_strategy": "wikimedia" | "ai-generated",
+  "person_mentioned": "Full Name" | null,
+  "image_prompt": "string (dramatic clickbait-style editorial image prompt)"
+}`;
 
 @injectable()
 export class VercelAIContentGenerator {
@@ -76,23 +64,19 @@ export class VercelAIContentGenerator {
     @inject('TavilyWebSearchProvider')
     private tavilyProvider: IWebSearchProvider | null
   ) {}
-  /**
-   * Generate an image prompt based on headline, sentiment, and manipulation tactics
-   * Uses shared utility for consistency with Edge Function
-   */
+
   async generateImagePrompt(
     headline: string,
     sentiment: 'left' | 'right' | 'neutral',
     manipulationTactics?: string[]
   ): Promise<string> {
     const prompt = buildImagePrompt(headline, sentiment, manipulationTactics);
-
-    const { text } = await generateText({
-      model: anthropic(CONFIG.AI.activeModel.model),
+    const { text } = await runChatText({
       prompt,
+      model: CONFIG.AI.activeModel.model,
       temperature: CONFIG.AI.temperature,
+      maxTokens: 300,
     });
-
     return text.trim();
   }
 
@@ -100,120 +84,32 @@ export class VercelAIContentGenerator {
     topic: string,
     sentiment: 'left' | 'right' | 'neutral'
   ) {
-    // Web search is REQUIRED for credible sources - fail hard if not available
-    if (
-      !CONFIG.AI.webSearch.enabled ||
-      (!this.webSearchProvider && !this.tavilyProvider)
-    ) {
+    if (!CONFIG.AI.webSearch.enabled || !this.tavilyProvider?.search) {
       throw new Error(
-        'Web search is required for generating content with credible sources. Enable CONFIG.AI.webSearch.enabled and ensure web search providers are registered.'
+        'Web search (Tavily) is required for generating content with credible sources.'
       );
     }
 
-    console.log(
-      '[VercelAIContentGenerator] Starting multi-provider web search for topic:',
-      topic
-    );
-
-    // Step 1: Multi-provider search strategy for 100% domain coverage
     let searchText = '';
     const allSources: Array<{ url: string; title: string }> = [];
 
-    // Search with Anthropic first (domains it can access)
-    if (
-      this.webSearchProvider &&
-      CONFIG.AI.webSearch.anthropicDomains &&
-      CONFIG.AI.webSearch.anthropicDomains.length > 0
-    ) {
-      console.log(
-        '[WebSearch] Searching Anthropic domains:',
-        CONFIG.AI.webSearch.anthropicDomains.join(', ')
-      );
+    const searchQuery = `${topic} fact check news context`;
+    const tavilyResult = await this.tavilyProvider.search(searchQuery, [
+      ...(CONFIG.AI.webSearch.tavilyDomains ||
+        CONFIG.AI.webSearch.allowedDomains),
+    ]);
 
-      const searchPrompt = `You need to research a topic for creating educational content about media literacy and manipulation tactics.
-
-The trending topic that inspired this: "${topic}"
-
-Your task: Research the underlying story, issues, or events related to this topic. Don't just search for the exact phrase - think about what the real story might be about and search for factual information, context, and fact-checking articles. Focus on finding credible sources from fact-checking organizations.
-
-Be creative in your search - look for related news, debunked claims, or the actual events that might have inspired this headline.`;
-
-      try {
-        const anthropicResult = await generateText({
-          model: anthropic(CONFIG.AI.activeModel.model),
-          prompt: searchPrompt,
-          tools: {
-            // @ts-expect-error - Vercel AI SDK types are too strict for web search tools
-            web_search: this.webSearchProvider.getTool(),
-          },
-          maxSteps: 3,
-        });
-
-        if (
-          anthropicResult.toolResults &&
-          anthropicResult.toolResults.length > 0
-        ) {
-          console.log(
-            '[WebSearch] Anthropic found',
-            anthropicResult.toolResults.length,
-            'results'
-          );
-          searchText += anthropicResult.text + '\n\n';
-        }
-      } catch (error) {
-        const err = error as Error;
-        console.warn('[WebSearch] Anthropic search failed:', err.message);
-      }
+    if (tavilyResult.sources.length > 0) {
+      searchText += tavilyResult.text + '\n\n';
+      allSources.push(...tavilyResult.sources);
     }
 
-    // Search with Tavily for domains Anthropic can't access
-    if (
-      this.tavilyProvider &&
-      CONFIG.AI.webSearch.tavilyDomains &&
-      CONFIG.AI.webSearch.tavilyDomains.length > 0
-    ) {
-      console.log(
-        '[WebSearch] Searching Tavily domains:',
-        CONFIG.AI.webSearch.tavilyDomains.join(', ')
-      );
-
-      try {
-        // Extract key terms from topic for more intelligent searching
-        // Tavily doesn't have AI interpretation, so we do basic keyword extraction
-        const searchQuery = `${topic} fact check news context`;
-
-        const tavilyResult = await this.tavilyProvider.search!(searchQuery, [
-          ...(CONFIG.AI.webSearch.tavilyDomains || []),
-        ]);
-
-        if (tavilyResult.sources.length > 0) {
-          console.log(
-            '[WebSearch] Tavily found',
-            tavilyResult.sources.length,
-            'results'
-          );
-          searchText += tavilyResult.text + '\n\n';
-          allSources.push(...tavilyResult.sources);
-        }
-      } catch (error) {
-        const err = error as Error;
-        console.warn('[WebSearch] Tavily search failed:', err.message);
-      }
-    }
-
-    // Verify we got search results from at least one provider
     if (!searchText || searchText.trim().length === 0) {
       throw new Error(
-        'Web search failed to return any results from all providers. Cannot generate content without credible sources.'
+        'Web search failed to return any results. Cannot generate content without credible sources.'
       );
     }
 
-    console.log(
-      '[WebSearch] Combined search completed with results from both providers'
-    );
-    console.log('[WebSearch] Total sources found:', allSources.length);
-
-    // Convert allSources to Source[] format for shared utility
     const sources: Source[] = allSources.map(s => ({
       title: s.title,
       url: s.url,
@@ -221,7 +117,6 @@ Be creative in your search - look for related news, debunked claims, or the actu
       credibility: 'high' as const,
     }));
 
-    // Use shared prompt builder for consistency
     const prompt = buildContentPrompt({
       topic,
       sentiment,
@@ -229,15 +124,17 @@ Be creative in your search - look for related news, debunked claims, or the actu
       searchContext: searchText,
     });
 
-    // Now use generateObject for structured output (without tools, since JSON mode doesn't support them)
-    const { object } = await generateObject({
-      model: anthropic(CONFIG.AI.activeModel.model),
-      schema: contentSchema,
+    const { object } = await runStructuredJson({
       prompt,
+      system:
+        'You are a sharp, satirical media-literacy writer. For the headline, lean into the absurdity and over-the-top partisan clickbait tropes people actually fall for on social media—while keeping the explainer_text calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+      schema: contentSchema,
+      schemaHint: CONTENT_SCHEMA_HINT,
+      model: CONFIG.AI.activeModel.model,
       temperature: CONFIG.AI.temperature,
+      maxTokens: CONFIG.AI.maxTokens,
     });
 
-    // Validate source format (URLs, titles, etc.)
     const sourceFormatValidation = validateSourceFormat(object.sources);
     if (!sourceFormatValidation.valid) {
       const error = new Error(
@@ -251,8 +148,6 @@ Be creative in your search - look for related news, debunked claims, or the actu
       throw error;
     }
 
-    // Validate that AI only used URLs from our search results (prevent hallucination)
-    // Use shared validation function for consistency with Edge Function
     const urlValidation = validateSourceURLs(object.sources, sources);
     if (!urlValidation.valid) {
       const error = new Error(ErrorMessages.AI_HALLUCINATION);
@@ -264,7 +159,6 @@ Be creative in your search - look for related news, debunked claims, or the actu
       throw error;
     }
 
-    // Validate full content structure
     const contentValidation = validateGeneratedContent(object);
     if (!contentValidation.valid) {
       const error = new Error(
@@ -278,16 +172,9 @@ Be creative in your search - look for related news, debunked claims, or the actu
       throw error;
     }
 
-    console.log(
-      '[VercelAIContentGenerator] ✓ Content generated and validated with',
-      object.sources.length,
-      'sources'
-    );
-
     return object;
   }
 
-  // Legacy methods for backward compatibility
   async generateHeadline(
     topic: string,
     sentiment: 'left' | 'right'

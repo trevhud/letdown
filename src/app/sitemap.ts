@@ -1,29 +1,31 @@
 import { MetadataRoute } from 'next';
-import { createClient } from '@supabase/supabase-js';
+import { getDB } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_BASE_URL || 'https://letdown.netlify.app';
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://let-down.org';
 
-  // Initialize Supabase client
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  const supabase = createClient(supabaseUrl, supabaseKey);
+  let contentPages: MetadataRoute.Sitemap = [];
+  try {
+    const db = await getDB();
+    const { results } = await db
+      .prepare(
+        "SELECT slug, created_at FROM generated_content WHERE status = 'published' AND slug IS NOT NULL ORDER BY created_at DESC"
+      )
+      .all<{ slug: string; created_at: string | null }>();
 
-  // Fetch all published content slugs
-  const { data: publishedContent } = await supabase
-    .from('generated_content')
-    .select('slug, updated_at')
-    .eq('status', 'published')
-    .order('updated_at', { ascending: false });
-
-  const contentPages: MetadataRoute.Sitemap =
-    publishedContent?.map(content => ({
+    contentPages = (results || []).map(content => ({
       url: `${baseUrl}/${content.slug}`,
-      lastModified: new Date(content.updated_at),
+      lastModified: content.created_at
+        ? new Date(content.created_at)
+        : new Date(),
       changeFrequency: 'weekly' as const,
       priority: 0.8,
-    })) || [];
+    }));
+  } catch (err) {
+    console.error('[sitemap] Failed to fetch published content:', err);
+  }
 
   return [
     {

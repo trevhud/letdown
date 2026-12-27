@@ -1,7 +1,7 @@
-import { generateObject } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
 import { z } from 'zod';
 import { injectable } from 'tsyringe';
+import { runStructuredJson } from '@/lib/ai-gateway';
+import { CONFIG } from '@/config/constants';
 
 // Zod schema for welcome post content
 const welcomePostSchema = z.object({
@@ -92,10 +92,11 @@ AVOID:
 - Clickbait phrases
 - Excessive emojis or informality`;
 
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: welcomePostSchema,
+    const { object } = await runStructuredJson({
       prompt,
+      schema: welcomePostSchema,
+      schemaHint: '{ "message": "string", "hashtags": ["string", "string", "string"] }',
+      model: CONFIG.AI.activeModel.model,
       temperature: 0.7,
     });
 
@@ -156,11 +157,13 @@ AVOID:
 - Overly promotional language
 - Excessive emojis`;
 
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: initialPostsSchema,
+    const { object } = await runStructuredJson({
       prompt,
-      temperature: 0.8, // Slightly higher for variety
+      schema: initialPostsSchema,
+      schemaHint:
+        '{ "posts": [{ "message": "string", "hashtags": ["string", "string"] }] } (exactly 3 posts)',
+      model: CONFIG.AI.activeModel.model,
+      temperature: 0.8,
     });
 
     return object;

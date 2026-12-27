@@ -1,14 +1,15 @@
 import { container } from '@/lib/di-container';
 import { TopicScoringService } from '@/services/trending/TopicScoringService';
-import { supabaseAdmin } from '@/lib/supabase';
+import type { TrendingTopic } from '@/services/interfaces/ITrendingService';
+import { getDB, hydrateTopic, newId, nowIso } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
-import { Database } from '@/../supabase/types';
-
-type TrendingTopic = Database['public']['Tables']['trending_topics']['Insert'];
 
 export async function POST(request: NextRequest) {
   try {
-    const { topic, sentiment } = await request.json();
+    const { topic, sentiment } = (await request.json()) as {
+      topic?: string;
+      sentiment?: 'left' | 'right' | 'neutral';
+    };
 
     if (!topic || typeof topic !== 'string') {
       return NextResponse.json(
@@ -17,24 +18,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log(`Manually adding topic: "${topic}"`);
-
-    // Get scoring service to analyze bias
     const scoringService = container.resolve<TopicScoringService>(
       'TopicScoringService'
     );
 
-    // Create topic object
+    const now = nowIso();
     const newTopic: TrendingTopic = {
       topic: topic.trim(),
       source: 'manual',
-      engagement_score: 1000, // Give manual topics high score so they show up
-      fetched_at: new Date().toISOString(),
-      sentiment_bias: sentiment || null, // Allow manual override
+      engagement_score: 1000,
+      fetched_at: now,
+      sentiment_bias: sentiment || null,
       sentiment_score: null,
     };
 
-    // If no manual sentiment provided, use AI to detect bias
     if (!sentiment) {
       try {
         const [scored] = await scoringService.scoreTopics([newTopic]);
@@ -44,31 +41,40 @@ export async function POST(request: NextRequest) {
         }
       } catch (error) {
         console.error('Error detecting bias for manual topic:', error);
-        // Continue anyway - manual topics can be added even if AI fails
       }
     } else {
-      // If manual sentiment provided, set score based on it
       newTopic.sentiment_score =
         sentiment === 'left' ? -0.5 : sentiment === 'right' ? 0.5 : 0;
     }
 
-    // Store in database
-    const { data, error } = await supabaseAdmin
-      .from('trending_topics')
-      .insert(newTopic)
-      .select()
-      .single();
+    const db = await getDB();
+    const id = newId();
+    await db
+      .prepare(
+        `INSERT INTO trending_topics (
+           id, topic, source, engagement_score, fetched_at, sentiment_bias, sentiment_score, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        newTopic.topic,
+        newTopic.source,
+        newTopic.engagement_score ?? 1000,
+        newTopic.fetched_at || now,
+        newTopic.sentiment_bias || null,
+        newTopic.sentiment_score ?? 0,
+        now
+      )
+      .run();
 
-    if (error) {
-      console.error('Error storing manual topic:', error);
-      throw error;
-    }
-
-    console.log(`Stored manual topic: ${data.id}`);
+    const saved = await db
+      .prepare('SELECT * FROM trending_topics WHERE id = ?')
+      .bind(id)
+      .first<Record<string, unknown>>();
 
     return NextResponse.json({
       success: true,
-      topic: data,
+      topic: hydrateTopic(saved),
     });
   } catch (error) {
     const err = error as Error;

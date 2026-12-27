@@ -1,28 +1,55 @@
 import { notFound } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+import { getSessionUser } from '@/lib/auth';
+import { getDB, hydrateContent, type GeneratedContentRow } from '@/lib/db';
 import { Metadata } from 'next';
 import Image from 'next/image';
 import { ReviewBanner } from '@/components/ReviewBanner';
 import { ClickTracker } from '@/components/ClickTracker';
 
+export const dynamic = 'force-dynamic';
+
+type ContentWithTopic = GeneratedContentRow & {
+  image_strategy?: string | null;
+  trending_topics?: { topic: string; title?: string } | null;
+};
+
 // Shared function to fetch content (used by both metadata and page)
 async function getContent(slug: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
+  const db = await getDB();
 
-  let query = supabase
-    .from('generated_content')
-    .select('*, trending_topics(*)')
-    .eq('slug', slug);
+  const row = user
+    ? await db
+        .prepare(
+          `SELECT gc.*, tt.topic as topic_title
+           FROM generated_content gc
+           LEFT JOIN trending_topics tt ON tt.id = gc.topic_id
+           WHERE gc.slug = ?
+           LIMIT 1`
+        )
+        .bind(slug)
+        .first<Record<string, unknown>>()
+    : await db
+        .prepare(
+          `SELECT gc.*, tt.topic as topic_title
+           FROM generated_content gc
+           LEFT JOIN trending_topics tt ON tt.id = gc.topic_id
+           WHERE gc.slug = ? AND gc.status = 'published'
+           LIMIT 1`
+        )
+        .bind(slug)
+        .first<Record<string, unknown>>();
 
-  // Only filter by published status if user is not authenticated
-  if (!user) {
-    query = query.eq('status', 'published');
-  }
+  const hydrated = hydrateContent(row);
+  const content: ContentWithTopic | null = hydrated
+    ? {
+        ...hydrated,
+        trending_topics: row?.topic_title
+          ? { topic: String(row.topic_title), title: String(row.topic_title) }
+          : null,
+      }
+    : null;
 
-  const { data: content } = await query.single();
   return { content, user };
 }
 
@@ -42,6 +69,11 @@ export async function generateMetadata({
   }
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://let-down.org';
+  const ogImageUrl = content.image_url
+    ? content.image_url.startsWith('http')
+      ? content.image_url
+      : `${baseUrl}${content.image_url}`
+    : null;
 
   return {
     title: content.headline,
@@ -50,7 +82,7 @@ export async function generateMetadata({
     openGraph: {
       title: content.headline,
       description: content.headline, // Use headline as description for maximum effect
-      images: content.image_url ? [{ url: content.image_url }] : [],
+      images: ogImageUrl ? [{ url: ogImageUrl }] : [],
       url: `${baseUrl}/${slug}`,
       type: 'article',
       siteName: 'Letdown',
@@ -59,7 +91,7 @@ export async function generateMetadata({
       card: 'summary_large_image',
       title: content.headline,
       description: content.headline,
-      images: content.image_url ? [content.image_url] : [],
+      images: ogImageUrl ? [ogImageUrl] : [],
     },
     other: {
       'fb:app_id': process.env.FACEBOOK_APP_ID || '1344883130627964',
@@ -105,9 +137,12 @@ export default async function RevealPage({
       <ClickTracker contentId={content.id} slug={slug} utmParams={utmParams} />
 
       {/* Admin Review Banner */}
-      {isAdmin && (isPending || isApproved || isRejected) && (
-        <ReviewBanner contentId={content.id} status={content.status} />
-      )}
+      {isAdmin &&
+        (content.status === 'pending' ||
+          content.status === 'approved' ||
+          content.status === 'rejected') && (
+          <ReviewBanner contentId={content.id} status={content.status} />
+        )}
 
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-red-600/90 via-orange-600/90 to-red-700/90 text-white py-24 md:py-32 overflow-hidden">
@@ -395,14 +430,16 @@ export default async function RevealPage({
                     Created At
                   </h3>
                   <p className="text-lg text-gray-900">
-                    {new Date(content.created_at).toLocaleString('en-US', {
-                      month: 'long',
-                      day: 'numeric',
-                      year: 'numeric',
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      timeZoneName: 'short',
-                    })}
+                    {content.created_at
+                      ? new Date(content.created_at).toLocaleString('en-US', {
+                          month: 'long',
+                          day: 'numeric',
+                          year: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                          timeZoneName: 'short',
+                        })
+                      : 'N/A'}
                   </p>
                 </div>
                 {content.trending_topics && (

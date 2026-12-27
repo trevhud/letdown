@@ -1,20 +1,24 @@
-import { supabaseAdmin } from '@/lib/supabase';
+import { getDB } from '@/lib/db';
 import Link from 'next/link';
 
+export const dynamic = 'force-dynamic';
+
 export default async function TransparencyPage() {
-  // Get total donations
-  const { data: donations } = await supabaseAdmin
-    .from('donations')
-    .select('amount, created_at')
-    .eq('status', 'completed');
+  const db = await getDB();
 
-  const totalDonations = donations?.reduce((sum, d) => sum + d.amount, 0) || 0;
+  const { results: donations } = await db
+    .prepare(
+      "SELECT amount, created_at FROM donations WHERE status = 'completed'"
+    )
+    .all<{ amount: number; created_at: string | null }>();
 
-  // Calculate costs (simplified)
-  const { count: totalPosts } = await supabaseAdmin
-    .from('posts')
-    .select('*', { count: 'exact', head: true })
-    .eq('status', 'posted');
+  const totalDonations =
+    donations?.reduce((sum, d) => sum + Number(d.amount || 0), 0) || 0;
+
+  const postCountRow = await db
+    .prepare("SELECT COUNT(*) as cnt FROM posts WHERE status = 'posted'")
+    .first<{ cnt: number }>();
+  const totalPosts = Number(postCountRow?.cnt || 0);
 
   const estimatedCosts = {
     ai: (totalPosts || 0) * 9, // $0.09 per post

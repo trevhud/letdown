@@ -1,7 +1,7 @@
-import { generateObject } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
 import { z } from 'zod';
 import { injectable } from 'tsyringe';
+import { runStructuredJson } from '@/lib/ai-gateway';
+import { CONFIG } from '@/config/constants';
 
 // Zod schema for Facebook page metadata
 const pageMetadataSchema = z.object({
@@ -79,11 +79,13 @@ AVOID:
 - Buzzwords like "truth bombs" or "wake up"
 - Anything that sounds fake or scammy`;
 
-    const { object } = await generateObject({
-      model: anthropic('claude-sonnet-4-5-20250929'),
-      schema: pageMetadataSchema,
+    const { object } = await runStructuredJson({
       prompt,
-      temperature: 0.7, // Slightly lower for more consistent, professional output
+      schema: pageMetadataSchema,
+      schemaHint:
+        '{ "bio": "string (<=100 chars)", "about": "string (<=300 chars)", "description": "string (<=255 chars)" }',
+      model: CONFIG.AI.activeModel.model,
+      temperature: 0.7,
     });
 
     return object;
