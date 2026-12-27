@@ -127,7 +127,7 @@ export class VercelAIContentGenerator {
     const { object } = await runStructuredJson({
       prompt,
       system:
-        'You are a sharp, satirical media-literacy writer. For the headline, lean into the absurdity and over-the-top partisan clickbait tropes people actually fall for on social media—while keeping the explainer_text calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+        'You are a sharp, satirical media-literacy writer. For the headline, lean into the absurdity and over-the-top partisan clickbait tropes people actually fall for on social media (max 15 words)—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
       schema: contentSchema,
       schemaHint: CONTENT_SCHEMA_HINT,
       model: CONFIG.AI.activeModel.model,
