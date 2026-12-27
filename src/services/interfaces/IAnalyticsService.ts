@@ -33,6 +33,35 @@ export interface OverviewStats {
       avgScrollDepth: number;
     };
   };
+  impressionsSummary: {
+    totalPosts: number;
+    totalImpressions: number;
+    totalFbClicks: number;
+    totalReactions: number;
+    totalComments: number;
+    totalShares: number;
+    ctr: number; // percentage 0-100
+    lastSyncedAt: string | null;
+  };
+  variantPerformance: Array<{
+    variant: string;
+    posts: number;
+    impressions: number;
+    fbClicks: number;
+    siteClicks: number;
+    ctr: number;
+    avgTimeOnPage: number;
+    avgScrollDepth: number;
+  }>;
+  pagePerformance: Array<{
+    pageName: string;
+    sentimentBias: string | null;
+    posts: number;
+    impressions: number;
+    fbClicks: number;
+    siteClicks: number;
+    ctr: number;
+  }>;
 }
 
 export interface ContentAnalytics {

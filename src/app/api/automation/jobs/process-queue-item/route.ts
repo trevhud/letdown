@@ -139,8 +139,8 @@ export async function POST(request: NextRequest) {
              id, topic_id, headline, slug, image_url, image_source,
              image_license, image_attribution, image_license_url, person_mentioned,
              sentiment, explainer_text, manipulation_tactics, sources, status,
-             ai_model, ai_provider, ai_temperature, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             ai_model, ai_provider, ai_temperature, prompt_variant, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           contentId,
@@ -161,6 +161,7 @@ export async function POST(request: NextRequest) {
           CONFIG.AI.activeModel.model,
           CONFIG.AI.activeModel.provider,
           CONFIG.AI.temperature,
+          content.prompt_variant,
           now
         )
         .run();

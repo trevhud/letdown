@@ -127,8 +127,129 @@ export class ClickTrackingService implements IAnalyticsService {
       }
     }
 
+    const [summaryRow, variantRowsRes, pageRowsRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT COUNT(*) as total_posts,
+                  COALESCE(SUM(impressions), 0) as total_impressions,
+                  COALESCE(SUM(fb_clicks), 0) as total_fb_clicks,
+                  COALESCE(SUM(reactions), 0) as total_reactions,
+                  COALESCE(SUM(comments), 0) as total_comments,
+                  COALESCE(SUM(shares), 0) as total_shares,
+                  MAX(metrics_synced_at) as last_synced_at
+           FROM posts
+           WHERE status = 'posted'`
+        )
+        .first<{
+          total_posts: number;
+          total_impressions: number;
+          total_fb_clicks: number;
+          total_reactions: number;
+          total_comments: number;
+          total_shares: number;
+          last_synced_at: string | null;
+        }>(),
+      db
+        .prepare(
+          `SELECT COALESCE(p.utm_variant, 'default') as variant,
+                  COUNT(DISTINCT p.id) as posts,
+                  COALESCE(SUM(p.impressions), 0) as impressions,
+                  COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                  (SELECT COUNT(*) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default')) as site_clicks,
+                  (SELECT AVG(c.time_on_page) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.time_on_page IS NOT NULL) as avg_time,
+                  (SELECT AVG(c.scroll_depth) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.scroll_depth IS NOT NULL) as avg_scroll
+           FROM posts p
+           WHERE p.status = 'posted'
+           GROUP BY COALESCE(p.utm_variant, 'default')
+           ORDER BY impressions DESC, posts DESC`
+        )
+        .all<{
+          variant: string;
+          posts: number;
+          impressions: number;
+          fb_clicks: number;
+          site_clicks: number;
+          avg_time: number | null;
+          avg_scroll: number | null;
+        }>(),
+      db
+        .prepare(
+          `SELECT p.account_name as page_name,
+                  fp.sentiment_bias as sentiment_bias,
+                  COUNT(DISTINCT p.id) as posts,
+                  COALESCE(SUM(p.impressions), 0) as impressions,
+                  COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                  (SELECT COUNT(*) FROM clicks c WHERE c.utm_account = p.account_name) as site_clicks
+           FROM posts p
+           LEFT JOIN facebook_pages fp ON fp.page_id = p.page_id
+           WHERE p.status = 'posted'
+           GROUP BY p.account_name
+           ORDER BY impressions DESC, site_clicks DESC`
+        )
+        .all<{
+          page_name: string;
+          sentiment_bias: string | null;
+          posts: number;
+          impressions: number;
+          fb_clicks: number;
+          site_clicks: number;
+        }>(),
+    ]);
+
+    const totalImpressions = Number(summaryRow?.total_impressions || 0);
+    const totalClicksAll = Number(totalRow?.cnt || 0);
+    const totalFbClicks = Number(summaryRow?.total_fb_clicks || 0);
+    const effectiveClicks = Math.max(totalClicksAll, totalFbClicks);
+
+    const impressionsSummary = {
+      totalPosts: Number(summaryRow?.total_posts || 0),
+      totalImpressions,
+      totalFbClicks,
+      totalReactions: Number(summaryRow?.total_reactions || 0),
+      totalComments: Number(summaryRow?.total_comments || 0),
+      totalShares: Number(summaryRow?.total_shares || 0),
+      ctr:
+        totalImpressions > 0 ? (effectiveClicks / totalImpressions) * 100 : 0,
+      lastSyncedAt: summaryRow?.last_synced_at || null,
+    };
+
+    const variantPerformance = (variantRowsRes.results || []).map(r => {
+      const imp = Number(r.impressions || 0);
+      const clicks = Math.max(
+        Number(r.site_clicks || 0),
+        Number(r.fb_clicks || 0)
+      );
+      return {
+        variant: r.variant,
+        posts: Number(r.posts || 0),
+        impressions: imp,
+        fbClicks: Number(r.fb_clicks || 0),
+        siteClicks: Number(r.site_clicks || 0),
+        ctr: imp > 0 ? (clicks / imp) * 100 : 0,
+        avgTimeOnPage: Math.round(Number(r.avg_time || 0)),
+        avgScrollDepth: Math.round(Number(r.avg_scroll || 0)),
+      };
+    });
+
+    const pagePerformance = (pageRowsRes.results || []).map(r => {
+      const imp = Number(r.impressions || 0);
+      const clicks = Math.max(
+        Number(r.site_clicks || 0),
+        Number(r.fb_clicks || 0)
+      );
+      return {
+        pageName: r.page_name,
+        sentimentBias: r.sentiment_bias,
+        posts: Number(r.posts || 0),
+        impressions: imp,
+        fbClicks: Number(r.fb_clicks || 0),
+        siteClicks: Number(r.site_clicks || 0),
+        ctr: imp > 0 ? (clicks / imp) * 100 : 0,
+      };
+    });
+
     return {
-      totalClicks: Number(totalRow?.cnt || 0),
+      totalClicks: totalClicksAll,
       totalClicksLast7Days: Number(last7Row?.cnt || 0),
       totalClicksLast30Days: Number(last30Row?.cnt || 0),
       avgTimeOnPage: Math.round(Number(avgRow?.avg_time || 0)),
@@ -136,6 +257,9 @@ export class ClickTrackingService implements IAnalyticsService {
       topContent,
       platformBreakdown,
       sentimentPerformance,
+      impressionsSummary,
+      variantPerformance,
+      pagePerformance,
     };
   }
 

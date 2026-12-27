@@ -150,6 +150,30 @@ const worker = {
       (env as unknown as { NEXT_PUBLIC_BASE_URL?: string }).NEXT_PUBLIC_BASE_URL ||
       'https://let-down.org';
 
+    // Hourly Facebook post insights sync (impressions, clicks, reactions, shares)
+    if (now.getUTCMinutes() < 10) {
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const req = new Request(
+              `${baseUrl}/api/facebook/posts/sync-metrics`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-api-secret': cronSecret,
+                },
+              }
+            );
+            const res = await openNextHandler.fetch(req, env, ctx);
+            console.log(`[cron] sync-metrics finished with status ${res.status}`);
+          } catch (err) {
+            console.error('[cron] sync-metrics failed:', err);
+          }
+        })()
+      );
+    }
+
     const { results } = await db
       .prepare('SELECT * FROM automation_schedules WHERE enabled = 1')
       .all<ScheduleRow>();

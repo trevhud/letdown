@@ -33,17 +33,17 @@ export const CONFIG = {
         weight: 0.4,
       },
     ],
-    // Prompt variants for A/B testing
+    // Prompt variants for A/B testing (50/50 baseline split)
     prompts: {
       provocative: {
         template:
           'Create a clickbait headline about "{topic}" from a {sentiment}-leaning perspective. Make it emotionally provocative and designed to confirm biases. Maximum 15 words.',
-        weight: 0.7,
+        weight: 0.5,
       },
-      factual: {
+      curiosity_gap: {
         template:
-          'Create a factual but attention-grabbing headline about "{topic}" from a {sentiment}-leaning perspective. Maximum 15 words.',
-        weight: 0.3,
+          'Create a curiosity-gap clickbait headline about "{topic}" from a {sentiment}-leaning perspective that withholds the payoff so readers must click to find out. Maximum 15 words.',
+        weight: 0.5,
       },
     },
     temperature: 0.85,

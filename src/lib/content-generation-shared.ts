@@ -27,11 +27,14 @@ export interface GeneratedContent {
   person_mentioned?: string | null;
 }
 
+export type PromptVariant = 'provocative' | 'curiosity_gap';
+
 export interface ContentGenerationPromptOptions {
   topic: string;
   sentiment: 'left' | 'right' | 'neutral';
   sources?: Source[];
   searchContext?: string;
+  promptVariant?: PromptVariant;
 }
 
 /**
@@ -41,7 +44,13 @@ export interface ContentGenerationPromptOptions {
 export function buildContentPrompt(
   options: ContentGenerationPromptOptions
 ): string {
-  const { topic, sentiment, sources = [], searchContext = '' } = options;
+  const {
+    topic,
+    sentiment,
+    sources = [],
+    searchContext = '',
+    promptVariant = 'provocative',
+  } = options;
 
   const sourcesListText =
     sources.length > 0
@@ -72,12 +81,20 @@ CREATIVE PROCESS:
 3. Invent a COMPLETELY NEW headline that twists or exaggerates these elements
 4. Your headline should be inspired by the underlying story, NOT a direct copy of the topic text
 
-HEADLINE REQUIREMENTS:
-- Completely fabricated, wildly provocative clickbait from a ${sentiment} perspective
+HEADLINE REQUIREMENTS (${promptVariant === 'curiosity_gap' ? 'CURIOSITY-GAP STYLE' : 'PROVOCATIVE CLICKBAIT STYLE'}):
+${
+  promptVariant === 'curiosity_gap'
+    ? `- Use an irresistible CURIOSITY GAP from a ${sentiment} perspective that withholds the punchline so readers MUST click to learn what happened
+- Tease a shocking detail, leaked memo, hidden clause, or unexpected twist WITHOUT stating a standalone false accusation if someone scrolls past without clicking
+- Examples of structure: "Leaked Memo Reveals What Leaders Quietly Hid Inside the New Bill!", "Insider Exposes the Real Reason They Don't Want You Seeing This!"
+- Maximum 15 words
+- Do NOT simply rephrase the original topic - CREATE something new`
+    : `- Completely fabricated, wildly provocative clickbait from a ${sentiment} perspective
 - Be creative and unhinged - invent shocking claims, conspiracy theories, fake specifics (numbers, dates, leaked documents)
 - Use emotional manipulation tactics that real fake news uses
 - Maximum 15 words
-- Do NOT simply rephrase the original topic - CREATE something new
+- Do NOT simply rephrase the original topic - CREATE something new`
+}
 
 CONTENT TO GENERATE:
 1. Your fabricated headline (original creation, not a paraphrase of the topic)

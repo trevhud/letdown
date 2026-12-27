@@ -6,6 +6,7 @@ import {
   buildContentPrompt,
   buildImagePrompt,
   validateSources as validateSourceURLs,
+  type PromptVariant,
   type Source,
 } from '@/lib/content-generation-shared';
 import {
@@ -82,8 +83,14 @@ export class VercelAIContentGenerator {
 
   async generateContent(
     topic: string,
-    sentiment: 'left' | 'right' | 'neutral'
+    sentiment: 'left' | 'right' | 'neutral',
+    explicitVariant?: PromptVariant
   ) {
+    const promptVariant: PromptVariant =
+      explicitVariant ||
+      (Math.random() < CONFIG.AI.prompts.curiosity_gap.weight
+        ? 'curiosity_gap'
+        : 'provocative');
     if (!CONFIG.AI.webSearch.enabled || !this.tavilyProvider?.search) {
       throw new Error(
         'Web search (Tavily) is required for generating content with credible sources.'
@@ -122,6 +129,7 @@ export class VercelAIContentGenerator {
       sentiment,
       sources,
       searchContext: searchText,
+      promptVariant,
     });
 
     const { object } = await runStructuredJson({
@@ -172,7 +180,10 @@ export class VercelAIContentGenerator {
       throw error;
     }
 
-    return object;
+    return {
+      ...object,
+      prompt_variant: promptVariant,
+    };
   }
 
   async generateHeadline(

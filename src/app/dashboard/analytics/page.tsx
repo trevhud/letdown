@@ -6,6 +6,7 @@ import {
   IAnalyticsService,
   OverviewStats,
 } from '@/services/interfaces/IAnalyticsService';
+import { SyncMetricsButton } from '@/components/SyncMetricsButton';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,14 +94,70 @@ export default async function AnalyticsPage() {
                 />
               </svg>
             </div>
-            <div>
+            <div className="flex-1">
               <h1 className="text-5xl font-black bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-clip-text text-transparent">
                 Analytics
               </h1>
               <p className="text-gray-600 text-lg mt-1">
-                Track engagement and performance across all content
+                Track impressions, clicks, CTR, and A/B headline performance
               </p>
             </div>
+            <SyncMetricsButton
+              lastSyncedAt={stats.impressionsSummary.lastSyncedAt}
+            />
+          </div>
+        </div>
+
+        {/* Facebook Impressions & CTR Summary */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+          <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-lg border border-indigo-100 p-6">
+            <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
+              FB Impressions (Views)
+            </h3>
+            <p className="text-4xl font-black text-indigo-700">
+              {stats.impressionsSummary.totalImpressions.toLocaleString()}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              Across {stats.impressionsSummary.totalPosts} published posts
+            </p>
+          </div>
+          <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-lg border border-emerald-100 p-6">
+            <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
+              Overall CTR
+            </h3>
+            <p className="text-4xl font-black text-emerald-600">
+              {stats.impressionsSummary.ctr.toFixed(2)}%
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              FB clicks: {stats.impressionsSummary.totalFbClicks.toLocaleString()}
+            </p>
+          </div>
+          <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-lg border border-pink-100 p-6">
+            <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
+              FB Reactions &amp; Shares
+            </h3>
+            <p className="text-4xl font-black text-pink-600">
+              {(
+                stats.impressionsSummary.totalReactions +
+                stats.impressionsSummary.totalShares
+              ).toLocaleString()}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              {stats.impressionsSummary.totalReactions} reactions ·{' '}
+              {stats.impressionsSummary.totalShares} shares ·{' '}
+              {stats.impressionsSummary.totalComments} comments
+            </p>
+          </div>
+          <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-lg border border-purple-100 p-6">
+            <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
+              A/B Variants Active
+            </h3>
+            <p className="text-4xl font-black text-purple-700">
+              {stats.variantPerformance.length}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              50/50 provocative vs curiosity_gap
+            </p>
           </div>
         </div>
 
@@ -284,6 +341,110 @@ export default async function AnalyticsPage() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* A/B Prompt Variant Performance */}
+        <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-gray-200 p-8 mb-8">
+          <h2 className="text-3xl font-black bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent mb-6">
+            A/B Prompt Variant Performance
+          </h2>
+          {stats.variantPerformance.length === 0 ? (
+            <p className="text-gray-500">No variant data yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-gray-200 text-xs font-bold uppercase text-gray-500">
+                    <th className="py-3 pr-4">Variant</th>
+                    <th className="py-3 px-4">Posts</th>
+                    <th className="py-3 px-4">Impressions</th>
+                    <th className="py-3 px-4">Site Clicks</th>
+                    <th className="py-3 px-4">FB Clicks</th>
+                    <th className="py-3 px-4">CTR</th>
+                    <th className="py-3 px-4">Avg Time</th>
+                    <th className="py-3 pl-4">Scroll</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {stats.variantPerformance.map(v => (
+                    <tr key={v.variant} className="hover:bg-purple-50/40">
+                      <td className="py-3 pr-4 font-bold text-gray-900">
+                        {v.variant}
+                      </td>
+                      <td className="py-3 px-4">{v.posts}</td>
+                      <td className="py-3 px-4 font-semibold">
+                        {v.impressions.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-blue-700">
+                        {v.siteClicks.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4">
+                        {v.fbClicks.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-emerald-700">
+                        {v.ctr.toFixed(2)}%
+                      </td>
+                      <td className="py-3 px-4">
+                        {formatTime(v.avgTimeOnPage)}
+                      </td>
+                      <td className="py-3 pl-4">{v.avgScrollDepth}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Facebook Page Performance */}
+        <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-gray-200 p-8 mb-8">
+          <h2 className="text-3xl font-black bg-gradient-to-r from-blue-600 to-cyan-600 bg-clip-text text-transparent mb-6">
+            Facebook Page Performance
+          </h2>
+          {stats.pagePerformance.length === 0 ? (
+            <p className="text-gray-500">No page data yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-gray-200 text-xs font-bold uppercase text-gray-500">
+                    <th className="py-3 pr-4">Page</th>
+                    <th className="py-3 px-4">Sentiment</th>
+                    <th className="py-3 px-4">Posts</th>
+                    <th className="py-3 px-4">Impressions</th>
+                    <th className="py-3 px-4">Site Clicks</th>
+                    <th className="py-3 px-4">FB Clicks</th>
+                    <th className="py-3 pl-4">CTR</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {stats.pagePerformance.map(p => (
+                    <tr key={p.pageName} className="hover:bg-blue-50/40">
+                      <td className="py-3 pr-4 font-bold text-gray-900">
+                        {p.pageName}
+                      </td>
+                      <td className="py-3 px-4 capitalize">
+                        {p.sentimentBias || '—'}
+                      </td>
+                      <td className="py-3 px-4">{p.posts}</td>
+                      <td className="py-3 px-4 font-semibold">
+                        {p.impressions.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-blue-700">
+                        {p.siteClicks.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4">
+                        {p.fbClicks.toLocaleString()}
+                      </td>
+                      <td className="py-3 pl-4 font-bold text-emerald-700">
+                        {p.ctr.toFixed(2)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Sentiment Performance - Comparison Cards */}
