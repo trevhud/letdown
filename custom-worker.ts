@@ -15,6 +15,7 @@ interface ScheduleRow {
   job_name: string;
   enabled: number;
   schedule_times: string | null;
+  jitter_enabled: number | null;
   batch_size: number | null;
   last_run_at: string | null;
   total_runs: number | null;
@@ -27,8 +28,92 @@ const JOB_ENDPOINTS: Record<string, string> = {
   autopost: '/api/automation/jobs/autopost',
 };
 
-function isDueNow(schedule: ScheduleRow, now: Date): boolean {
+const ACTIVE_WINDOW_HOURS = 19; // 6:00 AM ET through 10:00 PM PT (1:00 AM ET)
+const ACTIVE_WINDOW_MINUTES = ACTIVE_WINDOW_HOURS * 60; // 1140 min
+const CRON_TICK_MINUTES = 10;
+const TICKS_PER_WINDOW = ACTIVE_WINDOW_MINUTES / CRON_TICK_MINUTES; // 114
+
+/**
+ * Returns the current hour (0-23) in America/New_York (handles EST/EDT automatically).
+ */
+function getEasternHour(now: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    hour: 'numeric',
+    hour12: false,
+  }).formatToParts(now);
+  const hourStr = parts.find(p => p.type === 'hour')?.value ?? '0';
+  return Number(hourStr) % 24;
+}
+
+/**
+ * Active posting window: 6:00 AM Eastern to 10:00 PM Pacific (= 1:00 AM Eastern).
+ * Quiet hours are 1:00 AM - 5:59 AM Eastern (10:00 PM - 2:59 AM Pacific).
+ */
+function isInPostingWindow(now: Date): boolean {
+  const easternHour = getEasternHour(now);
+  return easternHour >= 6 || easternHour < 1;
+}
+
+/**
+ * Dynamic pacing for autopost: distributes `schedule.batch_size` (daily target posts)
+ * evenly across the 19-hour window (6:00 AM ET - 10:00 PM PT) so volume scales
+ * automatically without hardcoding time slots.
+ */
+function getAutopostDispatch(
+  schedule: ScheduleRow,
+  now: Date
+): { due: boolean; postsThisTick: number } {
+  if (!schedule.enabled) return { due: false, postsThisTick: 0 };
+  if (!isInPostingWindow(now)) return { due: false, postsThisTick: 0 };
+
+  const dailyTarget = Math.max(1, schedule.batch_size ?? 16);
+
+  // High volume (> 114 posts/day): post multiple per 10-minute tick
+  if (dailyTarget > TICKS_PER_WINDOW) {
+    if (schedule.last_run_at) {
+      const elapsedMs = now.getTime() - new Date(schedule.last_run_at).getTime();
+      if (elapsedMs < 9 * 60 * 1000) return { due: false, postsThisTick: 0 };
+    }
+    return { due: true, postsThisTick: Math.ceil(dailyTarget / TICKS_PER_WINDOW) };
+  }
+
+  // Normal volume (<= 114 posts/day): 1 post every (1140 / dailyTarget) minutes
+  const baseIntervalMs = (ACTIVE_WINDOW_MINUTES / dailyTarget) * 60 * 1000;
+  // Optional light jitter (+/- 10%, max +/- 10 min) so posting doesn't look robotic
+  const jitterRatio = schedule.jitter_enabled ? (Math.random() * 0.2 - 0.1) : 0;
+  const jitterMs = Math.max(
+    -10 * 60 * 1000,
+    Math.min(10 * 60 * 1000, baseIntervalMs * jitterRatio)
+  );
+  const targetIntervalMs = Math.max(9 * 60 * 1000, baseIntervalMs + jitterMs);
+
+  if (schedule.last_run_at) {
+    const elapsedMs = now.getTime() - new Date(schedule.last_run_at).getTime();
+    if (elapsedMs < targetIntervalMs - 30_000) {
+      return { due: false, postsThisTick: 0 };
+    }
+  }
+
+  return { due: true, postsThisTick: 1 };
+}
+
+function isFixedScheduleDueNow(schedule: ScheduleRow, now: Date): boolean {
   if (!schedule.enabled) return false;
+
+  // Avoid double-running within the same 10-minute bucket
+  if (schedule.last_run_at) {
+    const lastRun = new Date(schedule.last_run_at);
+    if (now.getTime() - lastRun.getTime() < 9 * 60 * 1000) {
+      return false;
+    }
+  }
+
+  // process_queue runs on every 10-minute tick during the active window so the queue always drains
+  if (schedule.job_name === 'process_queue') {
+    return isInPostingWindow(now);
+  }
+
   if (!schedule.schedule_times) return false;
 
   let times: ScheduleTime[];
@@ -42,14 +127,6 @@ function isDueNow(schedule: ScheduleRow, now: Date): boolean {
   const hour = now.getUTCHours();
   const minute = now.getUTCMinutes();
   const bucketMinute = Math.floor(minute / 10) * 10;
-
-  // Avoid double-running within the same 10-minute bucket
-  if (schedule.last_run_at) {
-    const lastRun = new Date(schedule.last_run_at);
-    if (now.getTime() - lastRun.getTime() < 9 * 60 * 1000) {
-      return false;
-    }
-  }
 
   return times.some(t => {
     const daysMatch = !t.days_of_week || t.days_of_week.includes(day);
@@ -71,7 +148,7 @@ const worker = {
     const cronSecret = (env as unknown as { CRON_SECRET?: string }).CRON_SECRET || '';
     const baseUrl =
       (env as unknown as { NEXT_PUBLIC_BASE_URL?: string }).NEXT_PUBLIC_BASE_URL ||
-      'https://letdown.trevhud.workers.dev';
+      'https://let-down.org';
 
     const { results } = await db
       .prepare('SELECT * FROM automation_schedules WHERE enabled = 1')
@@ -83,11 +160,21 @@ const worker = {
     }
 
     for (const schedule of results) {
-      if (!isDueNow(schedule, now)) continue;
       const endpoint = JOB_ENDPOINTS[schedule.job_name];
       if (!endpoint) continue;
 
-      console.log(`[cron] Dispatching due job: ${schedule.job_name} -> ${endpoint}`);
+      let batchSizeForCall = schedule.batch_size ?? 5;
+      if (schedule.job_name === 'autopost') {
+        const dispatch = getAutopostDispatch(schedule, now);
+        if (!dispatch.due) continue;
+        batchSizeForCall = dispatch.postsThisTick;
+      } else {
+        if (!isFixedScheduleDueNow(schedule, now)) continue;
+      }
+
+      console.log(
+        `[cron] Dispatching due job: ${schedule.job_name} (batch=${batchSizeForCall}) -> ${endpoint}`
+      );
       ctx.waitUntil(
         (async () => {
           try {
@@ -106,7 +193,7 @@ const worker = {
                 Authorization: `Bearer ${cronSecret}`,
               },
               body: JSON.stringify({
-                batch_size: schedule.batch_size ?? 5,
+                batch_size: batchSizeForCall,
                 source: 'cloudflare-cron',
               }),
             });
