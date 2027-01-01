@@ -24,6 +24,19 @@ export async function POST(request: NextRequest) {
     }
 
     const db = await getDB();
+
+    // Auto-recover items stuck in 'processing' for > 15 minutes (e.g., Worker timeout)
+    const staleCutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    await db
+      .prepare(
+        `UPDATE content_generation_queue
+         SET status = CASE WHEN COALESCE(attempts, 0) < COALESCE(max_attempts, 3) THEN 'pending' ELSE 'failed' END,
+             error_message = COALESCE(error_message, 'Recovered from stale processing state')
+         WHERE status = 'processing' AND (started_at IS NULL OR started_at < ?)`
+      )
+      .bind(staleCutoff)
+      .run();
+
     const rawItem = await db
       .prepare(
         `SELECT * FROM content_generation_queue

@@ -14,18 +14,29 @@ interface ClickTrackerProps {
   };
 }
 
+const BOT_UA_REGEX =
+  /bot|crawl|spider|slurp|facebookexternalhit|meta-externalagent|headlesschrome|lighthouse|preview/i;
+
 export function ClickTracker({ slug, utmParams }: ClickTrackerProps) {
   const [clickId, setClickId] = useState<string | null>(null);
   const startTimeRef = useRef<number>(Date.now());
+  const maxScrollRef = useRef<number>(0);
   const updateIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const lastUpdateRef = useRef<number>(0);
+  const lastSentRef = useRef<{ time: number; scroll: number }>({
+    time: 0,
+    scroll: 0,
+  });
 
-  // Track initial click
+  // Track initial click (skip obvious bots / headless browsers)
   useEffect(() => {
+    const userAgent = navigator.userAgent || '';
+    if (navigator.webdriver || BOT_UA_REGEX.test(userAgent)) {
+      return;
+    }
+
     const trackClick = async () => {
       try {
         const sessionId = getOrCreateSessionId();
-        const userAgent = navigator.userAgent;
         const referrer = document.referrer;
 
         const response = await fetch('/api/clicks/track', {
@@ -41,14 +52,8 @@ export function ClickTracker({ slug, utmParams }: ClickTrackerProps) {
         });
 
         if (response.ok) {
-          const data = await response.json();
-          setClickId(data.click_id);
-          console.log('[ClickTracker] Click tracked:', data);
-        } else {
-          console.error(
-            '[ClickTracker] Failed to track click:',
-            response.status
-          );
+          const data = (await response.json()) as { click_id?: string };
+          if (data.click_id) setClickId(data.click_id);
         }
       } catch (error) {
         console.error('[ClickTracker] Error tracking click:', error);
@@ -58,7 +63,7 @@ export function ClickTracker({ slug, utmParams }: ClickTrackerProps) {
     trackClick();
   }, [slug, utmParams]);
 
-  // Track time on page and scroll depth
+  // Track time on page and peak scroll depth
   useEffect(() => {
     if (!clickId) return;
 
@@ -68,17 +73,22 @@ export function ClickTracker({ slug, utmParams }: ClickTrackerProps) {
       const clientHeight = document.documentElement.clientHeight;
       const scrollable = scrollHeight - clientHeight;
 
-      if (scrollable === 0) return 100;
-      return Math.min(100, Math.max(0, (scrollTop / scrollable) * 100));
+      if (scrollable <= 0) return scrollTop > 0 ? 100 : 0;
+      return Math.min(100, Math.max(0, Math.floor((scrollTop / scrollable) * 100)));
     };
 
     const updateMetrics = async () => {
       const timeOnPage = Math.floor((Date.now() - startTimeRef.current) / 1000);
-      const scrollDepth = Math.floor(getScrollDepth());
+      const scrollDepth = Math.max(maxScrollRef.current, getScrollDepth());
+      maxScrollRef.current = scrollDepth;
 
-      // Only update if time has changed significantly (avoid spam)
-      if (timeOnPage === lastUpdateRef.current) return;
-      lastUpdateRef.current = timeOnPage;
+      if (
+        timeOnPage === lastSentRef.current.time &&
+        scrollDepth === lastSentRef.current.scroll
+      ) {
+        return;
+      }
+      lastSentRef.current = { time: timeOnPage, scroll: scrollDepth };
 
       try {
         await fetch('/api/clicks/update', {
@@ -95,48 +105,41 @@ export function ClickTracker({ slug, utmParams }: ClickTrackerProps) {
       }
     };
 
-    // Update metrics every 10 seconds
     updateIntervalRef.current = setInterval(updateMetrics, 10000);
 
-    // Update on scroll (debounced by the interval)
     const handleScroll = () => {
-      // Scroll updates will be picked up by the next interval
+      const current = getScrollDepth();
+      if (current > maxScrollRef.current) {
+        maxScrollRef.current = current;
+      }
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
 
-    // Update immediately before page unload
     const handleBeforeUnload = () => {
       if (clickId) {
         const timeOnPage = Math.floor(
           (Date.now() - startTimeRef.current) / 1000
         );
-        const scrollDepth = Math.floor(getScrollDepth());
-
-        // Use sendBeacon for reliable delivery even as page unloads
+        const scrollDepth = Math.max(maxScrollRef.current, getScrollDepth());
         const data = JSON.stringify({
           click_id: clickId,
           time_on_page: timeOnPage,
           scroll_depth: scrollDepth,
         });
-
         navigator.sendBeacon('/api/clicks/update', data);
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
 
-    // Cleanup
     return () => {
       if (updateIntervalRef.current) {
         clearInterval(updateIntervalRef.current);
       }
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-
-      // Final update on unmount
       updateMetrics();
     };
   }, [clickId]);
 
-  // This component doesn't render anything visible
   return null;
 }

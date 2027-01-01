@@ -6,6 +6,28 @@ import {
 } from '@/services/interfaces/IAnalyticsService';
 import { getDB } from '@/lib/db';
 
+// Filter out Meta's 30s headless link-safety scanner and automated crawlers
+// (real human visitors scroll past 0% and don't present bot UAs)
+const HUMAN_CLICK_FILTER = `
+  scroll_depth > 0
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%bot%'
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%crawl%'
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%spider%'
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%facebookexternalhit%'
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%meta-externalagent%'
+  AND LOWER(COALESCE(user_agent, '')) NOT LIKE '%headlesschrome%'
+`;
+
+const HUMAN_CLICK_FILTER_C = `
+  c.scroll_depth > 0
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%bot%'
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%crawl%'
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%spider%'
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%facebookexternalhit%'
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%meta-externalagent%'
+  AND LOWER(COALESCE(c.user_agent, '')) NOT LIKE '%headlesschrome%'
+`;
+
 @injectable()
 export class ClickTrackingService implements IAnalyticsService {
   async getOverviewStats(daysBack: number = 30): Promise<OverviewStats> {
@@ -19,18 +41,24 @@ export class ClickTrackingService implements IAnalyticsService {
     ).toISOString();
 
     const [totalRow, last7Row, last30Row, avgRow] = await Promise.all([
-      db.prepare('SELECT COUNT(*) as cnt FROM clicks').first<{ cnt: number }>(),
       db
-        .prepare('SELECT COUNT(*) as cnt FROM clicks WHERE clicked_at >= ?')
+        .prepare(`SELECT COUNT(*) as cnt FROM clicks WHERE ${HUMAN_CLICK_FILTER}`)
+        .first<{ cnt: number }>(),
+      db
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM clicks WHERE clicked_at >= ? AND ${HUMAN_CLICK_FILTER}`
+        )
         .bind(cutoff7Days)
         .first<{ cnt: number }>(),
       db
-        .prepare('SELECT COUNT(*) as cnt FROM clicks WHERE clicked_at >= ?')
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM clicks WHERE clicked_at >= ? AND ${HUMAN_CLICK_FILTER}`
+        )
         .bind(cutoff30Days)
         .first<{ cnt: number }>(),
       db
         .prepare(
-          'SELECT AVG(time_on_page) as avg_time, AVG(scroll_depth) as avg_scroll FROM clicks WHERE clicked_at >= ? AND time_on_page IS NOT NULL AND scroll_depth IS NOT NULL'
+          `SELECT AVG(time_on_page) as avg_time, AVG(scroll_depth) as avg_scroll FROM clicks WHERE clicked_at >= ? AND time_on_page IS NOT NULL AND scroll_depth IS NOT NULL AND ${HUMAN_CLICK_FILTER}`
         )
         .bind(cutoff30Days)
         .first<{ avg_time: number | null; avg_scroll: number | null }>(),
@@ -45,7 +73,7 @@ export class ClickTrackingService implements IAnalyticsService {
          FROM clicks c
          INNER JOIN posts p ON p.id = c.post_id
          INNER JOIN generated_content gc ON gc.id = p.content_id
-         WHERE c.clicked_at >= ?
+         WHERE c.clicked_at >= ? AND ${HUMAN_CLICK_FILTER_C}
          GROUP BY gc.id
          ORDER BY clicks DESC
          LIMIT 10`
@@ -73,7 +101,7 @@ export class ClickTrackingService implements IAnalyticsService {
       .prepare(
         `SELECT COALESCE(utm_source, 'unknown') as platform, COUNT(*) as clicks
          FROM clicks
-         WHERE clicked_at >= ? AND utm_source IS NOT NULL
+         WHERE clicked_at >= ? AND utm_source IS NOT NULL AND ${HUMAN_CLICK_FILTER}
          GROUP BY utm_source
          ORDER BY clicks DESC`
       )
@@ -102,7 +130,7 @@ export class ClickTrackingService implements IAnalyticsService {
          FROM clicks c
          INNER JOIN posts p ON p.id = c.post_id
          INNER JOIN generated_content gc ON gc.id = p.content_id
-         WHERE c.clicked_at >= ?
+         WHERE c.clicked_at >= ? AND ${HUMAN_CLICK_FILTER_C}
          GROUP BY gc.sentiment`
       )
       .bind(cutoff30Days)
@@ -155,9 +183,9 @@ export class ClickTrackingService implements IAnalyticsService {
                   COUNT(DISTINCT p.id) as posts,
                   COALESCE(SUM(p.impressions), 0) as impressions,
                   COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
-                  (SELECT COUNT(*) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default')) as site_clicks,
-                  (SELECT AVG(c.time_on_page) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.time_on_page IS NOT NULL) as avg_time,
-                  (SELECT AVG(c.scroll_depth) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.scroll_depth IS NOT NULL) as avg_scroll
+                  (SELECT COUNT(*) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND ${HUMAN_CLICK_FILTER_C}) as site_clicks,
+                  (SELECT AVG(c.time_on_page) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.time_on_page IS NOT NULL AND ${HUMAN_CLICK_FILTER_C}) as avg_time,
+                  (SELECT AVG(c.scroll_depth) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.scroll_depth IS NOT NULL AND ${HUMAN_CLICK_FILTER_C}) as avg_scroll
            FROM posts p
            WHERE p.status = 'posted'
            GROUP BY COALESCE(p.utm_variant, 'default')
@@ -179,7 +207,7 @@ export class ClickTrackingService implements IAnalyticsService {
                   COUNT(DISTINCT p.id) as posts,
                   COALESCE(SUM(p.impressions), 0) as impressions,
                   COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
-                  (SELECT COUNT(*) FROM clicks c WHERE c.utm_account = p.account_name) as site_clicks
+                  (SELECT COUNT(*) FROM clicks c WHERE c.utm_account = p.account_name AND ${HUMAN_CLICK_FILTER_C}) as site_clicks
            FROM posts p
            LEFT JOIN facebook_pages fp ON fp.page_id = p.page_id
            WHERE p.status = 'posted'
@@ -286,7 +314,7 @@ export class ClickTrackingService implements IAnalyticsService {
         `SELECT c.*, p.utm_source as post_utm_source, p.utm_account as post_utm_account
          FROM clicks c
          INNER JOIN posts p ON p.id = c.post_id
-         WHERE p.content_id = ?`
+         WHERE p.content_id = ? AND ${HUMAN_CLICK_FILTER_C}`
       )
       .bind(contentId)
       .all<{
