@@ -72,6 +72,8 @@ export interface FacebookPageRow {
   last_post_at: string | null;
   sentiment_bias: 'left' | 'right' | null;
   paired_page_id: string | null;
+  cohort?: string | null;
+  last_warmup_at?: string | null;
   created_at: string | null;
 }
 

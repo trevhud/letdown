@@ -50,8 +50,37 @@ export interface OverviewStats {
     fbClicks: number;
     siteClicks: number;
     ctr: number;
+    reactions: number;
+    comments: number;
+    shares: number;
+    engagement: number;
     avgTimeOnPage: number;
     avgScrollDepth: number;
+  }>;
+  platformPerformance: Array<{
+    platform: string;
+    posts: number;
+    impressions: number;
+    fbClicks: number;
+    siteClicks: number;
+    ctr: number;
+    reactions: number;
+    comments: number;
+    shares: number;
+    engagement: number;
+  }>;
+  cohortPerformance: Array<{
+    cohort: string;
+    pagesCount: number;
+    posts: number;
+    impressions: number;
+    fbClicks: number;
+    siteClicks: number;
+    ctr: number;
+    reactions: number;
+    comments: number;
+    shares: number;
+    engagement: number;
   }>;
   pagePerformance: Array<{
     pageName: string;

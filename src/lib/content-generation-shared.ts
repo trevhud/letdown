@@ -27,7 +27,11 @@ export interface GeneratedContent {
   person_mentioned?: string | null;
 }
 
-export type PromptVariant = 'provocative' | 'curiosity_gap';
+export type PromptVariant =
+  | 'provocative'
+  | 'absurd_plausible'
+  | 'curiosity_gap'
+  | 'breaking_alert';
 
 export interface ContentGenerationPromptOptions {
   topic: string;
@@ -35,6 +39,52 @@ export interface ContentGenerationPromptOptions {
   sources?: Source[];
   searchContext?: string;
   promptVariant?: PromptVariant;
+}
+
+function getHeadlineRequirements(
+  promptVariant: PromptVariant,
+  sentiment: 'left' | 'right' | 'neutral'
+): { label: string; rules: string } {
+  switch (promptVariant) {
+    case 'absurd_plausible':
+      return {
+        label: 'ABSURD-YET-PLAUSIBLE SATIRE STYLE',
+        rules: `- Onion-meets-real-news hyper-specific absurdity from a ${sentiment} perspective that makes a reasonable person pause and think "Wait... did they actually do that?"
+- Ground the headline in the real current topic, then add a ridiculously specific, deadpan twist (a bizarre bureaucratic rule, hyper-specific number, or absurdly petty detail)
+- Write in a straight-faced journalistic tone — NO ALL-CAPS spam and NO exclamation-mark shouting
+- Maximum 15 words
+- Do NOT simply rephrase the original topic - CREATE something new`,
+      };
+    case 'curiosity_gap':
+      return {
+        label: 'CURIOSITY-GAP STYLE',
+        rules: `- Use a genuine open-loop curiosity gap from a ${sentiment} perspective that makes readers click to resolve the mystery
+- Hint at an unexpected twist, quiet reversal, or overlooked detail WITHOUT giving away the payoff and without making a standalone defamatory accusation if someone scrolls past without clicking
+- Keep phrasing natural and varied — EXPLICITLY FORBID overused clichés like starting with "Leaked Memo", "Leaked Docs", "Leaked Files", "Leaked Report", or "Exposes..."
+- Maximum 15 words
+- Do NOT simply rephrase the original topic - CREATE something new`,
+      };
+    case 'breaking_alert':
+      return {
+        label: 'BREAKING-NEWS WIRE ALERT STYLE',
+        rules: `- Deadpan, authoritative wire-service / breaking-news style from a ${sentiment} framing that mimics credible breaking news rather than tabloid ragebait
+- Use a crisp opener like "BREAKING:", "REPORT:", or a tight factual-sounding alert with understated urgency
+- Avoid exclamation marks, tabloid ragebait adjectives, and ALL-CAPS ranting (other than an optional "BREAKING:" or "REPORT:" prefix)
+- Maximum 15 words
+- Do NOT simply rephrase the original topic - CREATE something new`,
+      };
+    case 'provocative':
+    default:
+      return {
+        label: 'PROVOCATIVE CLICKBAIT STYLE',
+        rules: `- Completely fabricated, high-emotion partisan clickbait/ragebait from a ${sentiment} perspective
+- Be punchy and partisan — invent shocking claims, exaggerated motives, or dramatic specifics designed to trigger outrage and confirm biases
+- Use emotional manipulation tactics that real viral fake news uses
+- STRICT SAFETY RULE: Never use slurs, hate speech, sexual violence, or explicit calls to violence
+- Maximum 15 words
+- Do NOT simply rephrase the original topic - CREATE something new`,
+      };
+  }
 }
 
 /**
@@ -65,6 +115,10 @@ export function buildContentPrompt(
     : '';
 
   const today = new Date().toISOString().split('T')[0];
+  const headlineRequirements = getHeadlineRequirements(
+    promptVariant,
+    sentiment
+  );
 
   const prompt = `You are creating educational content to teach media literacy by exposing manipulation tactics.
 
@@ -81,20 +135,8 @@ CREATIVE PROCESS:
 3. Invent a COMPLETELY NEW headline that twists or exaggerates these elements
 4. Your headline should be inspired by the underlying story, NOT a direct copy of the topic text
 
-HEADLINE REQUIREMENTS (${promptVariant === 'curiosity_gap' ? 'CURIOSITY-GAP STYLE' : 'PROVOCATIVE CLICKBAIT STYLE'}):
-${
-  promptVariant === 'curiosity_gap'
-    ? `- Use an irresistible CURIOSITY GAP from a ${sentiment} perspective that withholds the punchline so readers MUST click to learn what happened
-- Tease a shocking detail, leaked memo, hidden clause, or unexpected twist WITHOUT stating a standalone false accusation if someone scrolls past without clicking
-- Examples of structure: "Leaked Memo Reveals What Leaders Quietly Hid Inside the New Bill!", "Insider Exposes the Real Reason They Don't Want You Seeing This!"
-- Maximum 15 words
-- Do NOT simply rephrase the original topic - CREATE something new`
-    : `- Completely fabricated, wildly provocative clickbait from a ${sentiment} perspective
-- Be creative and unhinged - invent shocking claims, conspiracy theories, fake specifics (numbers, dates, leaked documents)
-- Use emotional manipulation tactics that real fake news uses
-- Maximum 15 words
-- Do NOT simply rephrase the original topic - CREATE something new`
-}
+HEADLINE REQUIREMENTS (${headlineRequirements.label}):
+${headlineRequirements.rules}
 
 CONTENT TO GENERATE:
 1. Your fabricated headline (original creation, not a paraphrase of the topic)

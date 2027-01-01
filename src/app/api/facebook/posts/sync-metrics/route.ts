@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { getDB, nowIso } from '@/lib/db';
+import { BlueskyPoster } from '@/services/social/BlueskyPoster';
+import { ThreadsPoster } from '@/services/social/ThreadsPoster';
 
 interface PostSyncRow {
   id: string;
@@ -41,22 +43,14 @@ export async function POST(request: NextRequest) {
       .bind(cutoff)
       .all<PostSyncRow>();
 
-    if (!posts || posts.length === 0) {
-      return NextResponse.json({
-        success: true,
-        synced: 0,
-        errors: [],
-        message: 'No Facebook posts to sync',
-      });
-    }
-
+    const fbPosts = posts || [];
     let synced = 0;
     const errors: Array<{ postId: string; error: string }> = [];
     const now = nowIso();
 
     // Process in batches of 5 to stay well within Graph API rate limits
-    for (let i = 0; i < posts.length; i += 5) {
-      const batch = posts.slice(i, i + 5);
+    for (let i = 0; i < fbPosts.length; i += 5) {
+      const batch = fbPosts.slice(i, i + 5);
       await Promise.all(
         batch.map(async post => {
           try {
@@ -142,11 +136,55 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Also sync Bluesky & Threads post metrics
+    const [{ results: bskyPosts }, { results: threadsPosts }] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT id, platform_post_id
+             FROM posts
+             WHERE platform = 'bluesky'
+               AND platform_post_id IS NOT NULL
+               AND (posted_at >= ? OR metrics_synced_at IS NULL)
+             ORDER BY posted_at DESC
+             LIMIT 100`
+          )
+          .bind(cutoff)
+          .all<{ id: string; platform_post_id: string }>(),
+        db
+          .prepare(
+            `SELECT id, platform_post_id, account_id
+             FROM posts
+             WHERE platform = 'threads'
+               AND platform_post_id IS NOT NULL
+               AND (posted_at >= ? OR metrics_synced_at IS NULL)
+             ORDER BY posted_at DESC
+             LIMIT 100`
+          )
+          .bind(cutoff)
+          .all<{
+            id: string;
+            platform_post_id: string;
+            account_id: string | null;
+          }>(),
+      ]);
+
+    const bskyResult =
+      bskyPosts && bskyPosts.length > 0
+        ? await new BlueskyPoster().syncMetrics(bskyPosts)
+        : { updated: 0, errors: 0 };
+
+    const threadsResult =
+      threadsPosts && threadsPosts.length > 0
+        ? await new ThreadsPoster().syncMetrics(threadsPosts)
+        : { updated: 0, errors: 0 };
+
     return NextResponse.json({
       success: true,
-      synced,
-      total: posts.length,
-      errors,
+      synced: synced + bskyResult.updated + threadsResult.updated,
+      facebook: { synced, total: posts.length, errors },
+      bluesky: bskyResult,
+      threads: threadsResult,
     });
   } catch (error) {
     console.error('[SyncMetrics] Error:', error);

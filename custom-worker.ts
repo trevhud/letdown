@@ -26,6 +26,7 @@ const JOB_ENDPOINTS: Record<string, string> = {
   content_generation: '/api/automation/jobs/content-generation',
   process_queue: '/api/automation/jobs/process-queue-item',
   autopost: '/api/automation/jobs/autopost',
+  fb_warmup: '/api/automation/jobs/fb-warmup',
 };
 
 const ACTIVE_WINDOW_HOURS = 19; // 6:00 AM ET through 10:00 PM PT (1:00 AM ET)

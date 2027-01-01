@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDB, type FacebookPageRow } from '@/lib/db';
 import { container } from '@/lib/di-container';
 import { FacebookPoster } from '@/services/social/FacebookPoster';
+import { BlueskyPoster } from '@/services/social/BlueskyPoster';
+import { ThreadsPoster } from '@/services/social/ThreadsPoster';
+import { getActiveSocialAccounts } from '@/services/social/SocialAccountsConfig';
 
 function verifyApiSecret(request: NextRequest): boolean {
   const apiSecret = request.headers.get('x-api-secret');
@@ -41,39 +44,148 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const { results: pages } = await db
-      .prepare(
-        `SELECT * FROM facebook_pages
-         WHERE status = 'active'
-         ORDER BY last_post_at IS NOT NULL, last_post_at ASC
-         LIMIT ?`
-      )
-      .bind(approvedContent.length)
-      .all<FacebookPageRow>();
+    const [{ results: pages }, blueskyAccounts, threadsAccounts] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT * FROM facebook_pages
+             WHERE status = 'active'
+             ORDER BY last_post_at IS NOT NULL, last_post_at ASC
+             LIMIT ?`
+          )
+          .bind(approvedContent.length)
+          .all<FacebookPageRow>(),
+        getActiveSocialAccounts('bluesky'),
+        getActiveSocialAccounts('threads'),
+      ]);
 
-    if (!pages || pages.length === 0) {
+    const hasFb = Boolean(pages && pages.length > 0);
+    const hasBsky = blueskyAccounts.length > 0;
+    const hasThreads = threadsAccounts.length > 0;
+
+    if (!hasFb && !hasBsky && !hasThreads) {
       return NextResponse.json({
         success: false,
-        message: 'No active Facebook pages available',
+        message: 'No active social accounts or Facebook pages available',
         posted: 0,
       });
     }
 
     const fbPoster = container.resolve<FacebookPoster>('FacebookPoster');
+    const bskyPoster = container.resolve<BlueskyPoster>('BlueskyPoster');
+    const threadsPoster = container.resolve<ThreadsPoster>('ThreadsPoster');
+
     const settled = await Promise.allSettled(
       approvedContent.map(async (content, index) => {
-        const assignedPage = pages[index % pages.length];
-        const res = await fbPoster.post({
-          contentId: content.id,
-          pageId: assignedPage.page_id,
-        });
+        const channelResults: Array<{
+          platform: string;
+          accountName: string;
+          success: boolean;
+          postUrl?: string;
+          error?: string;
+        }> = [];
+
+        const tasks: Array<Promise<void>> = [];
+
+        if (hasFb && pages) {
+          const assignedPage = pages[index % pages.length];
+          tasks.push(
+            fbPoster
+              .post({
+                contentId: content.id,
+                pageId: assignedPage.page_id,
+              })
+              .then(res => {
+                channelResults.push({
+                  platform: 'facebook',
+                  accountName: assignedPage.page_name,
+                  success: res.success,
+                  postUrl: res.postUrl,
+                  error: res.error,
+                });
+              })
+              .catch(err => {
+                channelResults.push({
+                  platform: 'facebook',
+                  accountName: assignedPage.page_name,
+                  success: false,
+                  error:
+                    err instanceof Error ? err.message : 'Facebook post failed',
+                });
+              })
+          );
+        }
+
+        if (hasBsky) {
+          const account = blueskyAccounts[index % blueskyAccounts.length];
+          tasks.push(
+            bskyPoster
+              .post({ contentId: content.id, account })
+              .then(res => {
+                channelResults.push({
+                  platform: 'bluesky',
+                  accountName: account.accountName,
+                  success: res.success,
+                  postUrl: res.postUrl,
+                  error: res.error,
+                });
+              })
+              .catch(err => {
+                channelResults.push({
+                  platform: 'bluesky',
+                  accountName: account.accountName,
+                  success: false,
+                  error:
+                    err instanceof Error ? err.message : 'Bluesky post failed',
+                });
+              })
+          );
+        }
+
+        if (hasThreads) {
+          const account = threadsAccounts[index % threadsAccounts.length];
+          tasks.push(
+            threadsPoster
+              .post({ contentId: content.id, account })
+              .then(res => {
+                channelResults.push({
+                  platform: 'threads',
+                  accountName: account.accountName,
+                  success: res.success,
+                  postUrl: res.postUrl,
+                  error: res.error,
+                });
+              })
+              .catch(err => {
+                channelResults.push({
+                  platform: 'threads',
+                  accountName: account.accountName,
+                  success: false,
+                  error:
+                    err instanceof Error ? err.message : 'Threads post failed',
+                });
+              })
+          );
+        }
+
+        await Promise.all(tasks);
+
+        const anySucceeded = channelResults.some(r => r.success);
+        // If Facebook didn't mark it published (e.g. FB disabled/failed but Bluesky/Threads succeeded), ensure status is published
+        if (anySucceeded) {
+          await db
+            .prepare(
+              "UPDATE generated_content SET status = 'published' WHERE id = ? AND status = 'approved'"
+            )
+            .bind(content.id)
+            .run();
+        }
+
         return {
           contentId: content.id,
           headline: content.headline,
-          pageName: assignedPage.page_name,
-          success: res.success,
-          postUrl: res.postUrl,
-          error: res.error,
+          success: anySucceeded,
+          channels: channelResults,
         };
       })
     );
@@ -87,8 +199,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: `Posted ${successCount} of ${approvedContent.length} items`,
+      message: `Posted ${successCount} of ${approvedContent.length} items across active channels`,
       posted: successCount,
+      activeChannels: {
+        facebook: hasFb ? pages!.length : 0,
+        bluesky: blueskyAccounts.length,
+        threads: threadsAccounts.length,
+      },
       results: finalResults,
     });
   } catch (error) {

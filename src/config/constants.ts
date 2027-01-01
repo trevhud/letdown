@@ -33,17 +33,27 @@ export const CONFIG = {
         weight: 0.4,
       },
     ],
-    // Prompt variants for A/B testing (50/50 baseline split)
+    // Prompt variants for A/B/C/D testing (equal 25% split)
     prompts: {
       provocative: {
         template:
-          'Create a clickbait headline about "{topic}" from a {sentiment}-leaning perspective. Make it emotionally provocative and designed to confirm biases. Maximum 15 words.',
-        weight: 0.5,
+          'Create a high-emotion partisan clickbait headline about "{topic}" from a {sentiment}-leaning perspective designed to confirm biases and trigger outrage. Never use slurs, hate speech, sexual violence, or explicit calls to violence. Maximum 15 words.',
+        weight: 0.25,
+      },
+      absurd_plausible: {
+        template:
+          'Create an Onion-meets-real-news headline about "{topic}" from a {sentiment}-leaning perspective with a hyper-specific, absurd-yet-plausible twist that makes a reasonable reader pause and wonder if it actually happened. No ALL-CAPS spam. Maximum 15 words.',
+        weight: 0.25,
       },
       curiosity_gap: {
         template:
-          'Create a curiosity-gap clickbait headline about "{topic}" from a {sentiment}-leaning perspective that withholds the payoff so readers must click to find out. Maximum 15 words.',
-        weight: 0.5,
+          'Create a genuine open-loop curiosity-gap headline about "{topic}" from a {sentiment}-leaning perspective that makes readers click to resolve the mystery. Avoid clichés like "Leaked Memo/Docs/Files/Report Exposes...". Maximum 15 words.',
+        weight: 0.25,
+      },
+      breaking_alert: {
+        template:
+          'Create a deadpan, authoritative wire-service breaking-news headline ("BREAKING:" or "REPORT:" or crisp factual alert) about "{topic}" from a {sentiment}-leaning framing that mimics credible breaking news rather than tabloid ragebait. Maximum 15 words.',
+        weight: 0.25,
       },
     },
     temperature: 0.85,

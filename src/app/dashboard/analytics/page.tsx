@@ -54,6 +54,134 @@ export default async function AnalyticsPage() {
     return `${minutes}m ${remainingSeconds}s`;
   };
 
+  const VARIANT_META: Record<
+    string,
+    { label: string; badgeClass: string }
+  > = {
+    provocative: {
+      label: 'Provocative',
+      badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
+    },
+    absurd_plausible: {
+      label: 'Absurd-Plausible',
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    },
+    curiosity_gap: {
+      label: 'Curiosity Gap',
+      badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    },
+    breaking_alert: {
+      label: 'Breaking Alert',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    },
+  };
+
+  const CANONICAL_VARIANTS = [
+    'provocative',
+    'absurd_plausible',
+    'curiosity_gap',
+    'breaking_alert',
+  ];
+
+  const formatVariantLabel = (variant: string) =>
+    VARIANT_META[variant]?.label ||
+    variant
+      .split('_')
+      .map(w => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+      .join(' ');
+
+  const variantByKey = new Map(
+    stats.variantPerformance.map(v => [v.variant, v])
+  );
+  const headlineVariantRows = [
+    ...CANONICAL_VARIANTS.map(
+      key =>
+        variantByKey.get(key) || {
+          variant: key,
+          posts: 0,
+          impressions: 0,
+          fbClicks: 0,
+          siteClicks: 0,
+          ctr: 0,
+          reactions: 0,
+          comments: 0,
+          shares: 0,
+          engagement: 0,
+          avgTimeOnPage: 0,
+          avgScrollDepth: 0,
+        }
+    ),
+    ...stats.variantPerformance.filter(
+      v => !CANONICAL_VARIANTS.includes(v.variant)
+    ),
+  ];
+
+  const PLATFORM_META: Record<
+    string,
+    { label: string; dotClass: string; badgeClass: string }
+  > = {
+    facebook: {
+      label: 'Facebook',
+      dotClass: 'bg-blue-600',
+      badgeClass: 'bg-blue-100 text-blue-800',
+    },
+    bluesky: {
+      label: 'Bluesky',
+      dotClass: 'bg-sky-500',
+      badgeClass: 'bg-sky-100 text-sky-800',
+    },
+    threads: {
+      label: 'Threads',
+      dotClass: 'bg-slate-900',
+      badgeClass: 'bg-slate-100 text-slate-800',
+    },
+    x: {
+      label: 'X',
+      dotClass: 'bg-zinc-900',
+      badgeClass: 'bg-zinc-100 text-zinc-800',
+    },
+    instagram: {
+      label: 'Instagram',
+      dotClass: 'bg-pink-500',
+      badgeClass: 'bg-pink-100 text-pink-800',
+    },
+    linkedin: {
+      label: 'LinkedIn',
+      dotClass: 'bg-indigo-700',
+      badgeClass: 'bg-indigo-100 text-indigo-800',
+    },
+  };
+
+  const formatPlatformLabel = (platform: string) =>
+    PLATFORM_META[platform.toLowerCase()]?.label ||
+    platform.charAt(0).toUpperCase() + platform.slice(1);
+
+  const cohortByKey = new Map(
+    (stats.cohortPerformance || []).map(c => [c.cohort, c])
+  );
+  const emptyCohort = (cohort: string) => ({
+    cohort,
+    pagesCount: 0,
+    posts: 0,
+    impressions: 0,
+    fbClicks: 0,
+    siteClicks: 0,
+    ctr: 0,
+    reactions: 0,
+    comments: 0,
+    shares: 0,
+    engagement: 0,
+  });
+  const linkOnlyCohort = cohortByKey.get('link_only') || emptyCohort('link_only');
+  const warmupCohort = cohortByKey.get('warmup') || emptyCohort('warmup');
+  const extraCohorts = (stats.cohortPerformance || []).filter(
+    c => c.cohort !== 'link_only' && c.cohort !== 'warmup'
+  );
+  const cohortCtrDelta =
+    linkOnlyCohort.impressions > 0 && warmupCohort.impressions > 0
+      ? warmupCohort.ctr - linkOnlyCohort.ctr
+      : null;
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -150,13 +278,13 @@ export default async function AnalyticsPage() {
           </div>
           <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-lg border border-purple-100 p-6">
             <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">
-              A/B Variants Active
+              Headline Strategies
             </h3>
             <p className="text-4xl font-black text-purple-700">
               {stats.variantPerformance.length}
             </p>
             <p className="text-xs text-gray-500 mt-1">
-              50/50 provocative vs curiosity_gap
+              4 variants · Provocative, Absurd-Plausible, Curiosity Gap, Breaking Alert
             </p>
           </div>
         </div>
@@ -343,51 +471,363 @@ export default async function AnalyticsPage() {
           </div>
         </div>
 
-        {/* A/B Prompt Variant Performance */}
+        {/* Channel Performance */}
         <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-gray-200 p-8 mb-8">
-          <h2 className="text-3xl font-black bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent mb-6">
-            A/B Prompt Variant Performance
-          </h2>
-          {stats.variantPerformance.length === 0 ? (
-            <p className="text-gray-500">No variant data yet.</p>
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-3xl font-black bg-gradient-to-r from-cyan-600 to-blue-600 bg-clip-text text-transparent">
+                Channel Performance
+              </h2>
+              <p className="text-sm text-gray-600 mt-1">
+                Compare distribution across Facebook, Bluesky, Threads, and other channels
+              </p>
+            </div>
+            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-cyan-50 text-cyan-800 border border-cyan-200">
+              {stats.platformPerformance.length} active{' '}
+              {stats.platformPerformance.length === 1 ? 'channel' : 'channels'}
+            </span>
+          </div>
+          {stats.platformPerformance.length === 0 ? (
+            <p className="text-gray-500">No published channel data yet.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-gray-200 text-xs font-bold uppercase text-gray-500">
-                    <th className="py-3 pr-4">Variant</th>
+                    <th className="py-3 pr-4">Channel</th>
                     <th className="py-3 px-4">Posts</th>
                     <th className="py-3 px-4">Impressions</th>
-                    <th className="py-3 px-4">Site Clicks</th>
-                    <th className="py-3 px-4">FB Clicks</th>
+                    <th className="py-3 px-4">Human Clicks</th>
                     <th className="py-3 px-4">CTR</th>
-                    <th className="py-3 px-4">Avg Time</th>
-                    <th className="py-3 pl-4">Scroll</th>
+                    <th className="py-3 pl-4">Engagement</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-sm">
-                  {stats.variantPerformance.map(v => (
-                    <tr key={v.variant} className="hover:bg-purple-50/40">
-                      <td className="py-3 pr-4 font-bold text-gray-900">
-                        {v.variant}
+                  {stats.platformPerformance.map(ch => {
+                    const meta = PLATFORM_META[ch.platform.toLowerCase()];
+                    return (
+                      <tr key={ch.platform} className="hover:bg-cyan-50/40">
+                        <td className="py-3 pr-4 font-bold text-gray-900">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full ${meta?.dotClass || 'bg-gray-400'}`}
+                            />
+                            <span>{formatPlatformLabel(ch.platform)}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          {ch.posts.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-semibold">
+                          {ch.impressions.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-blue-700">
+                          {ch.siteClicks.toLocaleString()}
+                          {ch.fbClicks > 0 && (
+                            <span className="ml-2 text-xs font-normal text-gray-500">
+                              (platform: {ch.fbClicks.toLocaleString()})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-emerald-700">
+                          {ch.ctr.toFixed(2)}%
+                        </td>
+                        <td className="py-3 pl-4">
+                          <span className="font-semibold text-gray-900">
+                            {ch.engagement.toLocaleString()}
+                          </span>
+                          <span className="ml-2 text-xs text-gray-500">
+                            ({ch.reactions}r · {ch.comments}c · {ch.shares}s)
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Headline Strategy Performance */}
+        <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-gray-200 p-8 mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-3xl font-black bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent">
+                Headline Strategy Performance
+              </h2>
+              <p className="text-sm text-gray-600 mt-1">
+                All 4 headline framing variants ranked by impressions, human clicks, CTR, engagement, and read time
+              </p>
+            </div>
+            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-800 border border-purple-200">
+              4-way A/B test
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 text-xs font-bold uppercase text-gray-500">
+                  <th className="py-3 pr-4">Headline Strategy</th>
+                  <th className="py-3 px-4">Posts</th>
+                  <th className="py-3 px-4">Impressions</th>
+                  <th className="py-3 px-4">Human Clicks</th>
+                  <th className="py-3 px-4">CTR</th>
+                  <th className="py-3 px-4">Engagement</th>
+                  <th className="py-3 px-4">Avg Time</th>
+                  <th className="py-3 pl-4">Scroll</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-sm">
+                {headlineVariantRows.map(v => {
+                  const meta = VARIANT_META[v.variant];
+                  const isZero = v.posts === 0;
+                  return (
+                    <tr
+                      key={v.variant}
+                      className={`hover:bg-purple-50/40 ${isZero ? 'opacity-60' : ''}`}
+                    >
+                      <td className="py-3 pr-4">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${meta?.badgeClass || 'bg-gray-100 text-gray-700 border-gray-200'}`}
+                          >
+                            {formatVariantLabel(v.variant)}
+                          </span>
+                          <span className="text-xs font-mono text-gray-400">
+                            {v.variant}
+                          </span>
+                        </div>
                       </td>
-                      <td className="py-3 px-4">{v.posts}</td>
+                      <td className="py-3 px-4">{v.posts.toLocaleString()}</td>
                       <td className="py-3 px-4 font-semibold">
                         {v.impressions.toLocaleString()}
                       </td>
                       <td className="py-3 px-4 font-semibold text-blue-700">
                         {v.siteClicks.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4">
-                        {v.fbClicks.toLocaleString()}
+                        {v.fbClicks > 0 && (
+                          <span className="ml-2 text-xs font-normal text-gray-500">
+                            (FB: {v.fbClicks.toLocaleString()})
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-bold text-emerald-700">
                         {v.ctr.toFixed(2)}%
                       </td>
                       <td className="py-3 px-4">
+                        <span className="font-semibold text-gray-900">
+                          {v.engagement.toLocaleString()}
+                        </span>
+                        <span className="ml-1.5 text-xs text-gray-500">
+                          ({v.reactions}r · {v.comments}c · {v.shares}s)
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
                         {formatTime(v.avgTimeOnPage)}
                       </td>
                       <td className="py-3 pl-4">{v.avgScrollDepth}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Facebook Page Cohort A/B */}
+        <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-gray-200 p-8 mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-3xl font-black bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">
+                Facebook Page Cohort A/B
+              </h2>
+              <p className="text-sm text-gray-600 mt-1">
+                Link-Only Control vs Warm-Up Mix across Facebook pages
+              </p>
+            </div>
+            {cohortCtrDelta !== null && (
+              <span
+                className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border ${
+                  cohortCtrDelta >= 0
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                }`}
+              >
+                Warm-Up CTR lift: {cohortCtrDelta >= 0 ? '+' : ''}
+                {cohortCtrDelta.toFixed(2)} pts
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+            {/* Link-Only Control */}
+            <div className="relative overflow-hidden bg-gradient-to-br from-slate-50 to-blue-50 rounded-2xl p-6 border-2 border-slate-200">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-200 text-slate-800 mb-2">
+                    Control · link_only
+                  </span>
+                  <h3 className="text-xl font-black text-slate-900">
+                    Link-Only Control
+                  </h3>
+                </div>
+                <div className="text-right">
+                  <div className="text-3xl font-black text-emerald-700">
+                    {linkOnlyCohort.ctr.toFixed(2)}%
+                  </div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    CTR
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-200">
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Pages
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {linkOnlyCohort.pagesCount.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Posts
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {linkOnlyCohort.posts.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Impressions
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {linkOnlyCohort.impressions.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Human Clicks
+                  </div>
+                  <div className="text-lg font-bold text-blue-700">
+                    {linkOnlyCohort.siteClicks.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-gray-600">
+                <span className="font-semibold">
+                  Engagement: {linkOnlyCohort.engagement.toLocaleString()}
+                </span>
+                <span>
+                  {linkOnlyCohort.reactions} reactions ·{' '}
+                  {linkOnlyCohort.comments} comments · {linkOnlyCohort.shares}{' '}
+                  shares
+                </span>
+              </div>
+            </div>
+
+            {/* Warm-Up Mix */}
+            <div className="relative overflow-hidden bg-gradient-to-br from-emerald-50 to-teal-50 rounded-2xl p-6 border-2 border-emerald-200">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-200 text-emerald-900 mb-2">
+                    Treatment · warmup
+                  </span>
+                  <h3 className="text-xl font-black text-emerald-900">
+                    Warm-Up Mix
+                  </h3>
+                </div>
+                <div className="text-right">
+                  <div className="text-3xl font-black text-emerald-700">
+                    {warmupCohort.ctr.toFixed(2)}%
+                  </div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    CTR
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-emerald-200">
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Pages
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {warmupCohort.pagesCount.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Posts
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {warmupCohort.posts.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Impressions
+                  </div>
+                  <div className="text-lg font-bold text-gray-900">
+                    {warmupCohort.impressions.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-gray-500 uppercase">
+                    Human Clicks
+                  </div>
+                  <div className="text-lg font-bold text-blue-700">
+                    {warmupCohort.siteClicks.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-emerald-200 flex items-center justify-between text-xs text-gray-600">
+                <span className="font-semibold">
+                  Engagement: {warmupCohort.engagement.toLocaleString()}
+                </span>
+                <span>
+                  {warmupCohort.reactions} reactions · {warmupCohort.comments}{' '}
+                  comments · {warmupCohort.shares} shares
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {extraCohorts.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-gray-200 text-xs font-bold uppercase text-gray-500">
+                    <th className="py-2 pr-4">Other Cohort</th>
+                    <th className="py-2 px-4">Pages</th>
+                    <th className="py-2 px-4">Posts</th>
+                    <th className="py-2 px-4">Impressions</th>
+                    <th className="py-2 px-4">Human Clicks</th>
+                    <th className="py-2 px-4">CTR</th>
+                    <th className="py-2 pl-4">Engagement</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {extraCohorts.map(c => (
+                    <tr key={c.cohort} className="hover:bg-emerald-50/40">
+                      <td className="py-2 pr-4 font-bold text-gray-900">
+                        {c.cohort}
+                      </td>
+                      <td className="py-2 px-4">
+                        {c.pagesCount.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-4">{c.posts.toLocaleString()}</td>
+                      <td className="py-2 px-4 font-semibold">
+                        {c.impressions.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-4 font-semibold text-blue-700">
+                        {c.siteClicks.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-4 font-bold text-emerald-700">
+                        {c.ctr.toFixed(2)}%
+                      </td>
+                      <td className="py-2 pl-4">
+                        {c.engagement.toLocaleString()}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

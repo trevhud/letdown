@@ -155,10 +155,11 @@ export class ClickTrackingService implements IAnalyticsService {
       }
     }
 
-    const [summaryRow, variantRowsRes, pageRowsRes] = await Promise.all([
-      db
-        .prepare(
-          `SELECT COUNT(*) as total_posts,
+    const [summaryRow, variantRowsRes, platformPerfRes, pageRowsRes] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT COUNT(*) as total_posts,
                   COALESCE(SUM(impressions), 0) as total_impressions,
                   COALESCE(SUM(fb_clicks), 0) as total_fb_clicks,
                   COALESCE(SUM(reactions), 0) as total_reactions,
@@ -167,22 +168,25 @@ export class ClickTrackingService implements IAnalyticsService {
                   MAX(metrics_synced_at) as last_synced_at
            FROM posts
            WHERE status = 'posted'`
-        )
-        .first<{
-          total_posts: number;
-          total_impressions: number;
-          total_fb_clicks: number;
-          total_reactions: number;
-          total_comments: number;
-          total_shares: number;
-          last_synced_at: string | null;
-        }>(),
-      db
-        .prepare(
-          `SELECT COALESCE(p.utm_variant, 'default') as variant,
+          )
+          .first<{
+            total_posts: number;
+            total_impressions: number;
+            total_fb_clicks: number;
+            total_reactions: number;
+            total_comments: number;
+            total_shares: number;
+            last_synced_at: string | null;
+          }>(),
+        db
+          .prepare(
+            `SELECT COALESCE(p.utm_variant, 'default') as variant,
                   COUNT(DISTINCT p.id) as posts,
                   COALESCE(SUM(p.impressions), 0) as impressions,
                   COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                  COALESCE(SUM(p.reactions), 0) as reactions,
+                  COALESCE(SUM(p.comments), 0) as comments,
+                  COALESCE(SUM(p.shares), 0) as shares,
                   (SELECT COUNT(*) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND ${HUMAN_CLICK_FILTER_C}) as site_clicks,
                   (SELECT AVG(c.time_on_page) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.time_on_page IS NOT NULL AND ${HUMAN_CLICK_FILTER_C}) as avg_time,
                   (SELECT AVG(c.scroll_depth) FROM clicks c WHERE COALESCE(c.utm_variant, 'default') = COALESCE(p.utm_variant, 'default') AND c.scroll_depth IS NOT NULL AND ${HUMAN_CLICK_FILTER_C}) as avg_scroll
@@ -190,19 +194,51 @@ export class ClickTrackingService implements IAnalyticsService {
            WHERE p.status = 'posted'
            GROUP BY COALESCE(p.utm_variant, 'default')
            ORDER BY impressions DESC, posts DESC`
-        )
-        .all<{
-          variant: string;
-          posts: number;
-          impressions: number;
-          fb_clicks: number;
-          site_clicks: number;
-          avg_time: number | null;
-          avg_scroll: number | null;
-        }>(),
-      db
-        .prepare(
-          `SELECT p.account_name as page_name,
+          )
+          .all<{
+            variant: string;
+            posts: number;
+            impressions: number;
+            fb_clicks: number;
+            reactions: number;
+            comments: number;
+            shares: number;
+            site_clicks: number;
+            avg_time: number | null;
+            avg_scroll: number | null;
+          }>(),
+        db
+          .prepare(
+            `SELECT p.platform as platform,
+                  COUNT(DISTINCT p.id) as posts,
+                  COALESCE(SUM(p.impressions), 0) as impressions,
+                  COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                  COALESCE(SUM(p.reactions), 0) as reactions,
+                  COALESCE(SUM(p.comments), 0) as comments,
+                  COALESCE(SUM(p.shares), 0) as shares,
+                  (SELECT COUNT(*)
+                   FROM clicks c
+                   LEFT JOIN posts p2 ON p2.id = c.post_id
+                   WHERE COALESCE(p2.platform, LOWER(c.utm_source)) = p.platform
+                     AND ${HUMAN_CLICK_FILTER_C}) as site_clicks
+           FROM posts p
+           WHERE p.status = 'posted'
+           GROUP BY p.platform
+           ORDER BY impressions DESC, site_clicks DESC, posts DESC`
+          )
+          .all<{
+            platform: string;
+            posts: number;
+            impressions: number;
+            fb_clicks: number;
+            reactions: number;
+            comments: number;
+            shares: number;
+            site_clicks: number;
+          }>(),
+        db
+          .prepare(
+            `SELECT p.account_name as page_name,
                   fp.sentiment_bias as sentiment_bias,
                   COUNT(DISTINCT p.id) as posts,
                   COALESCE(SUM(p.impressions), 0) as impressions,
@@ -213,16 +249,85 @@ export class ClickTrackingService implements IAnalyticsService {
            WHERE p.status = 'posted'
            GROUP BY p.account_name
            ORDER BY impressions DESC, site_clicks DESC`
+          )
+          .all<{
+            page_name: string;
+            sentiment_bias: string | null;
+            posts: number;
+            impressions: number;
+            fb_clicks: number;
+            site_clicks: number;
+          }>(),
+      ]);
+
+    // Safe fallback for Facebook page cohort A/B query in case local DB hasn't applied the cohort column yet
+    type CohortRow = {
+      cohort: string;
+      pages_count: number;
+      posts: number;
+      impressions: number;
+      fb_clicks: number;
+      reactions: number;
+      comments: number;
+      shares: number;
+      site_clicks: number;
+    };
+    let cohortRows: CohortRow[] = [];
+    try {
+      const cohortRes = await db
+        .prepare(
+          `SELECT COALESCE(fp.cohort, 'link_only') as cohort,
+                  COUNT(DISTINCT COALESCE(p.page_id, p.account_name)) as pages_count,
+                  COUNT(DISTINCT p.id) as posts,
+                  COALESCE(SUM(p.impressions), 0) as impressions,
+                  COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                  COALESCE(SUM(p.reactions), 0) as reactions,
+                  COALESCE(SUM(p.comments), 0) as comments,
+                  COALESCE(SUM(p.shares), 0) as shares,
+                  (SELECT COUNT(*)
+                   FROM clicks c
+                   INNER JOIN posts p2 ON p2.id = c.post_id
+                   LEFT JOIN facebook_pages fp2 ON fp2.page_id = p2.page_id
+                   WHERE p2.status = 'posted'
+                     AND p2.platform = 'facebook'
+                     AND COALESCE(fp2.cohort, 'link_only') = COALESCE(fp.cohort, 'link_only')
+                     AND ${HUMAN_CLICK_FILTER_C}) as site_clicks
+           FROM posts p
+           LEFT JOIN facebook_pages fp ON fp.page_id = p.page_id
+           WHERE p.status = 'posted' AND p.platform = 'facebook'
+           GROUP BY COALESCE(fp.cohort, 'link_only')
+           ORDER BY cohort ASC`
         )
-        .all<{
-          page_name: string;
-          sentiment_bias: string | null;
-          posts: number;
-          impressions: number;
-          fb_clicks: number;
-          site_clicks: number;
-        }>(),
-    ]);
+        .all<CohortRow>();
+      cohortRows = cohortRes.results || [];
+    } catch {
+      try {
+        const fallbackRes = await db
+          .prepare(
+            `SELECT 'link_only' as cohort,
+                    COUNT(DISTINCT COALESCE(p.page_id, p.account_name)) as pages_count,
+                    COUNT(DISTINCT p.id) as posts,
+                    COALESCE(SUM(p.impressions), 0) as impressions,
+                    COALESCE(SUM(p.fb_clicks), 0) as fb_clicks,
+                    COALESCE(SUM(p.reactions), 0) as reactions,
+                    COALESCE(SUM(p.comments), 0) as comments,
+                    COALESCE(SUM(p.shares), 0) as shares,
+                    (SELECT COUNT(*)
+                     FROM clicks c
+                     INNER JOIN posts p2 ON p2.id = c.post_id
+                     WHERE p2.status = 'posted'
+                       AND p2.platform = 'facebook'
+                       AND ${HUMAN_CLICK_FILTER_C}) as site_clicks
+             FROM posts p
+             WHERE p.status = 'posted' AND p.platform = 'facebook'
+             HAVING COUNT(DISTINCT p.id) > 0`
+          )
+          .all<CohortRow>();
+        cohortRows = fallbackRes.results || [];
+      } catch {
+        cohortRows = [];
+      }
+    }
 
     const totalImpressions = Number(summaryRow?.total_impressions || 0);
     const totalClicksAll = Number(totalRow?.cnt || 0);
@@ -243,6 +348,9 @@ export class ClickTrackingService implements IAnalyticsService {
 
     const variantPerformance = (variantRowsRes.results || []).map(r => {
       const imp = Number(r.impressions || 0);
+      const reactions = Number(r.reactions || 0);
+      const comments = Number(r.comments || 0);
+      const shares = Number(r.shares || 0);
       const clicks = Math.max(
         Number(r.site_clicks || 0),
         Number(r.fb_clicks || 0)
@@ -254,8 +362,59 @@ export class ClickTrackingService implements IAnalyticsService {
         fbClicks: Number(r.fb_clicks || 0),
         siteClicks: Number(r.site_clicks || 0),
         ctr: imp > 0 ? (clicks / imp) * 100 : 0,
+        reactions,
+        comments,
+        shares,
+        engagement: reactions + comments + shares,
         avgTimeOnPage: Math.round(Number(r.avg_time || 0)),
         avgScrollDepth: Math.round(Number(r.avg_scroll || 0)),
+      };
+    });
+
+    const platformPerformance = (platformPerfRes.results || []).map(r => {
+      const imp = Number(r.impressions || 0);
+      const reactions = Number(r.reactions || 0);
+      const comments = Number(r.comments || 0);
+      const shares = Number(r.shares || 0);
+      const clicks = Math.max(
+        Number(r.site_clicks || 0),
+        Number(r.fb_clicks || 0)
+      );
+      return {
+        platform: r.platform,
+        posts: Number(r.posts || 0),
+        impressions: imp,
+        fbClicks: Number(r.fb_clicks || 0),
+        siteClicks: Number(r.site_clicks || 0),
+        ctr: imp > 0 ? (clicks / imp) * 100 : 0,
+        reactions,
+        comments,
+        shares,
+        engagement: reactions + comments + shares,
+      };
+    });
+
+    const cohortPerformance = cohortRows.map(r => {
+      const imp = Number(r.impressions || 0);
+      const reactions = Number(r.reactions || 0);
+      const comments = Number(r.comments || 0);
+      const shares = Number(r.shares || 0);
+      const clicks = Math.max(
+        Number(r.site_clicks || 0),
+        Number(r.fb_clicks || 0)
+      );
+      return {
+        cohort: r.cohort,
+        pagesCount: Number(r.pages_count || 0),
+        posts: Number(r.posts || 0),
+        impressions: imp,
+        fbClicks: Number(r.fb_clicks || 0),
+        siteClicks: Number(r.site_clicks || 0),
+        ctr: imp > 0 ? (clicks / imp) * 100 : 0,
+        reactions,
+        comments,
+        shares,
+        engagement: reactions + comments + shares,
       };
     });
 
@@ -287,6 +446,8 @@ export class ClickTrackingService implements IAnalyticsService {
       sentimentPerformance,
       impressionsSummary,
       variantPerformance,
+      platformPerformance,
+      cohortPerformance,
       pagePerformance,
     };
   }

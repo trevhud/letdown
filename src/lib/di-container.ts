@@ -5,6 +5,9 @@ import { ReplicateImageGenerator } from '@/services/images/ReplicateImageGenerat
 import { WikimediaImageService } from '@/services/images/WikimediaImageService';
 import { ImageStorageService } from '@/services/storage/ImageStorageService';
 import { FacebookPoster } from '@/services/social/FacebookPoster';
+import { BlueskyPoster } from '@/services/social/BlueskyPoster';
+import { ThreadsPoster } from '@/services/social/ThreadsPoster';
+import { WarmupPostService } from '@/services/facebook/WarmupPostService';
 import { RedditRSSFetcher } from '@/services/trending/RedditRSSFetcher';
 import { NewsAPIFetcher } from '@/services/trending/NewsAPIFetcher';
 import { TopicScoringService } from '@/services/trending/TopicScoringService';
@@ -54,6 +57,9 @@ container.registerInstance(
   'FacebookPoster',
   new FacebookPoster(facebookPageSyncService)
 );
+container.registerInstance('BlueskyPoster', new BlueskyPoster());
+container.registerInstance('ThreadsPoster', new ThreadsPoster());
+container.registerInstance('WarmupPostService', new WarmupPostService());
 
 container.registerInstance('RedditRSSFetcher', new RedditRSSFetcher());
 container.registerInstance('NewsAPIFetcher', new NewsAPIFetcher());

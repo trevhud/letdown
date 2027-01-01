@@ -23,7 +23,9 @@ import { runChatText, runStructuredJson } from '@/lib/ai-gateway';
 const contentSchema = z.object({
   headline: z
     .string()
-    .describe('Provocative clickbait headline (max 15 words)'),
+    .describe(
+      'Fabricated headline matching the requested prompt variant style (max 15 words)'
+    ),
   slug: z.string().describe('URL-safe slug'),
   explainer_text: z
     .string()
@@ -46,8 +48,29 @@ const contentSchema = z.object({
   image_prompt: z.string(),
 });
 
-const CONTENT_SCHEMA_HINT = `{
-  "headline": "string (max 15 words, absurdly provocative partisan clickbait)",
+const VARIANT_SYSTEM_PROMPTS: Record<PromptVariant, string> = {
+  provocative:
+    'You are a sharp, satirical media-literacy writer. For the headline, lean into high-emotion partisan clickbait and outrage tropes people actually fall for on social media (max 15 words; never use slurs, hate speech, sexual violence, or explicit calls to violence)—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+  absurd_plausible:
+    'You are a sharp, satirical media-literacy writer. For the headline, write deadpan, Onion-meets-real-news hyper-specific absurdity grounded in the real story so a reasonable reader pauses and wonders if it actually happened (max 15 words; no ALL-CAPS spam)—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+  curiosity_gap:
+    'You are a sharp, satirical media-literacy writer. For the headline, craft a natural, varied open-loop curiosity gap that compels readers to click to resolve the mystery (max 15 words; never use clichés like "Leaked Memo/Docs/Files/Report Exposes...")—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+  breaking_alert:
+    'You are a sharp, satirical media-literacy writer. For the headline, write a deadpan, authoritative wire-service breaking-news alert (e.g. "BREAKING:" or "REPORT:" or a crisp factual alert) that mimics credible journalism rather than tabloid ragebait (max 15 words)—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+};
+
+const VARIANT_HEADLINE_HINTS: Record<PromptVariant, string> = {
+  provocative: 'string (max 15 words, high-emotion partisan clickbait)',
+  absurd_plausible:
+    'string (max 15 words, deadpan Onion-meets-real-news absurd-yet-plausible headline)',
+  curiosity_gap: 'string (max 15 words, natural open-loop curiosity-gap headline)',
+  breaking_alert:
+    'string (max 15 words, deadpan authoritative breaking-news wire alert)',
+};
+
+function getContentSchemaHint(promptVariant: PromptVariant): string {
+  return `{
+  "headline": "${VARIANT_HEADLINE_HINTS[promptVariant]}",
   "slug": "string (lowercase-hyphenated-url-slug)",
   "explainer_text": "string (200-300 words, calm factual media-literacy reveal)",
   "manipulation_tactics": ["string", "string", "string"],
@@ -56,6 +79,22 @@ const CONTENT_SCHEMA_HINT = `{
   "person_mentioned": "Full Name" | null,
   "image_prompt": "string (dramatic clickbait-style editorial image prompt)"
 }`;
+}
+
+function selectWeightedPromptVariant(): PromptVariant {
+  const entries = Object.entries(CONFIG.AI.prompts) as Array<
+    [PromptVariant, { weight: number }]
+  >;
+  const totalWeight = entries.reduce((sum, [, cfg]) => sum + cfg.weight, 0);
+  let roll = Math.random() * totalWeight;
+  for (const [variant, cfg] of entries) {
+    roll -= cfg.weight;
+    if (roll < 0) {
+      return variant;
+    }
+  }
+  return entries[entries.length - 1][0];
+}
 
 @injectable()
 export class VercelAIContentGenerator {
@@ -87,10 +126,7 @@ export class VercelAIContentGenerator {
     explicitVariant?: PromptVariant
   ) {
     const promptVariant: PromptVariant =
-      explicitVariant ||
-      (Math.random() < CONFIG.AI.prompts.curiosity_gap.weight
-        ? 'curiosity_gap'
-        : 'provocative');
+      explicitVariant || selectWeightedPromptVariant();
     if (!CONFIG.AI.webSearch.enabled || !this.tavilyProvider?.search) {
       throw new Error(
         'Web search (Tavily) is required for generating content with credible sources.'
@@ -134,10 +170,9 @@ export class VercelAIContentGenerator {
 
     const { object } = await runStructuredJson({
       prompt,
-      system:
-        'You are a sharp, satirical media-literacy writer. For the headline, lean into the absurdity and over-the-top partisan clickbait tropes people actually fall for on social media (max 15 words)—while keeping the explainer_text crisp (200-300 words, under 2,500 characters), calm, factual, non-partisan, and strictly grounded in the provided sources. Never invent URLs.',
+      system: VARIANT_SYSTEM_PROMPTS[promptVariant],
       schema: contentSchema,
-      schemaHint: CONTENT_SCHEMA_HINT,
+      schemaHint: getContentSchemaHint(promptVariant),
       model: CONFIG.AI.activeModel.model,
       temperature: CONFIG.AI.temperature,
       maxTokens: CONFIG.AI.maxTokens,
