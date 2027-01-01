@@ -125,7 +125,7 @@ Examples of the right vibe (do NOT copy verbatim):
 - "Honest question: What's one dead giveaway that makes you pause and double-check a viral post before sharing it?"
 - "Ever notice how two outlets can cover the exact same story and leave you feeling completely different? What's your go-to way to get the full picture?"
 
-Return ONLY the post text, under ${MAX_MESSAGE_LENGTH} characters.`;
+Return ONLY the post text, under ${MAX_MESSAGE_LENGTH} characters. Never include character counts, labels, or meta-commentary.`;
 
     const { text } = await runChatText({
       system,
@@ -143,6 +143,8 @@ Return ONLY the post text, under ${MAX_MESSAGE_LENGTH} characters.`;
       .trim()
       // Strip surrounding single or double quotes if the model wrapped the post
       .replace(/^["'“”]+|["'“”]+$/g, '')
+      // Strip trailing character-count annotations like "(87 characters)"
+      .replace(/\s*[\(\[]\d+\s*char(?:acter)?s?[\)\]]\s*$/i, '')
       // Strip any accidental URLs
       .replace(/https?:\/\/\S+/gi, '')
       .replace(/\bwww\.\S+/gi, '')
