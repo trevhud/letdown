@@ -1,6 +1,6 @@
 import { getDB, nowIso, parseJson } from '@/lib/db';
 
-export type SocialPlatform = 'bluesky' | 'threads';
+export type SocialPlatform = 'bluesky' | 'threads' | 'instagram';
 
 export interface SocialAccount {
   id: string;
@@ -198,6 +198,71 @@ function loadEnvAccounts(platform: SocialPlatform): SocialAccount[] {
       accounts.push({
         id: `env-threads-${slugifyAccountName(singleUserId)}`,
         platform: 'threads',
+        accountName,
+        handle,
+        credentials: {
+          userId: singleUserId,
+          accessToken: singleToken,
+        },
+        sentimentBias: null,
+        status: 'active',
+        lastPostAt: null,
+      });
+    }
+  } else if (platform === 'instagram') {
+    const rawList = process.env.INSTAGRAM_ACCOUNTS;
+    if (rawList) {
+      const parsed = parseJson<EnvAccountInput[]>(rawList, []);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || item.status === 'disabled') continue;
+          const creds: Record<string, string> = { ...(item.credentials || {}) };
+          const userId =
+            creds.userId || creds.user_id || item.userId || item.user_id;
+          const accessToken =
+            creds.accessToken ||
+            creds.access_token ||
+            item.accessToken ||
+            item.access_token;
+          if (!userId || !accessToken) continue;
+          creds.userId = userId;
+          creds.accessToken = accessToken;
+
+          const handle = (item.handle || item.accountName || userId).trim();
+          const accountName = (
+            item.accountName ||
+            item.account_name ||
+            item.name ||
+            handle
+          ).trim();
+
+          accounts.push({
+            id: item.id || `env-instagram-${slugifyAccountName(userId)}`,
+            platform: 'instagram',
+            accountName,
+            handle,
+            credentials: creds,
+            sentimentBias: normalizeSentimentBias(
+              item.sentimentBias ?? item.sentiment_bias
+            ),
+            status: 'active',
+            lastPostAt: null,
+          });
+        }
+      }
+    }
+
+    const singleUserId = process.env.INSTAGRAM_USER_ID?.trim();
+    const singleToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+    if (singleUserId && singleToken) {
+      const handle =
+        process.env.INSTAGRAM_HANDLE?.trim() ||
+        process.env.INSTAGRAM_ACCOUNT_NAME?.trim() ||
+        singleUserId;
+      const accountName = process.env.INSTAGRAM_ACCOUNT_NAME?.trim() || handle;
+      accounts.push({
+        id: `env-instagram-${slugifyAccountName(singleUserId)}`,
+        platform: 'instagram',
         accountName,
         handle,
         credentials: {

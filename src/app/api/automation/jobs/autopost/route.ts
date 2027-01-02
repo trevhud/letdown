@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDB, type FacebookPageRow } from '@/lib/db';
 import { container } from '@/lib/di-container';
 import { FacebookPoster } from '@/services/social/FacebookPoster';
+import { FacebookCarouselPoster } from '@/services/social/FacebookCarouselPoster';
 import { BlueskyPoster } from '@/services/social/BlueskyPoster';
 import { ThreadsPoster } from '@/services/social/ThreadsPoster';
+import { InstagramPoster } from '@/services/social/InstagramPoster';
 import { getActiveSocialAccounts } from '@/services/social/SocialAccountsConfig';
 
 function verifyApiSecret(request: NextRequest): boolean {
@@ -44,26 +46,32 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const [{ results: pages }, blueskyAccounts, threadsAccounts] =
-      await Promise.all([
-        db
-          .prepare(
-            `SELECT * FROM facebook_pages
+    const [
+      { results: pages },
+      blueskyAccounts,
+      threadsAccounts,
+      instagramAccounts,
+    ] = await Promise.all([
+      db
+        .prepare(
+          `SELECT * FROM facebook_pages
              WHERE status = 'active'
              ORDER BY last_post_at IS NOT NULL, last_post_at ASC
              LIMIT ?`
-          )
-          .bind(approvedContent.length)
-          .all<FacebookPageRow>(),
-        getActiveSocialAccounts('bluesky'),
-        getActiveSocialAccounts('threads'),
-      ]);
+        )
+        .bind(approvedContent.length)
+        .all<FacebookPageRow>(),
+      getActiveSocialAccounts('bluesky'),
+      getActiveSocialAccounts('threads'),
+      getActiveSocialAccounts('instagram'),
+    ]);
 
     const hasFb = Boolean(pages && pages.length > 0);
     const hasBsky = blueskyAccounts.length > 0;
     const hasThreads = threadsAccounts.length > 0;
+    const hasInstagram = instagramAccounts.length > 0;
 
-    if (!hasFb && !hasBsky && !hasThreads) {
+    if (!hasFb && !hasBsky && !hasThreads && !hasInstagram) {
       return NextResponse.json({
         success: false,
         message: 'No active social accounts or Facebook pages available',
@@ -72,8 +80,12 @@ export async function POST(request: NextRequest) {
     }
 
     const fbPoster = container.resolve<FacebookPoster>('FacebookPoster');
+    const fbCarouselPoster = container.resolve<FacebookCarouselPoster>(
+      'FacebookCarouselPoster'
+    );
     const bskyPoster = container.resolve<BlueskyPoster>('BlueskyPoster');
     const threadsPoster = container.resolve<ThreadsPoster>('ThreadsPoster');
+    const igPoster = container.resolve<InstagramPoster>('InstagramPoster');
 
     const settled = await Promise.allSettled(
       approvedContent.map(async (content, index) => {
@@ -89,15 +101,25 @@ export async function POST(request: NextRequest) {
 
         if (hasFb && pages) {
           const assignedPage = pages[index % pages.length];
-          tasks.push(
-            fbPoster
-              .post({
+          // Warmup cohort alternates 50/50 between native 2-slide carousels and 1-tap link posts;
+          // link_only cohort stays 100% 1-tap link posts as the control group.
+          const useCarousel =
+            assignedPage.cohort === 'warmup' &&
+            (assignedPage.posts_count ?? 0) % 2 === 0;
+          const fbAction = useCarousel
+            ? fbCarouselPoster.post({
                 contentId: content.id,
                 pageId: assignedPage.page_id,
               })
+            : fbPoster.post({
+                contentId: content.id,
+                pageId: assignedPage.page_id,
+              });
+          tasks.push(
+            fbAction
               .then(res => {
                 channelResults.push({
-                  platform: 'facebook',
+                  platform: useCarousel ? 'facebook_carousel' : 'facebook',
                   accountName: assignedPage.page_name,
                   success: res.success,
                   postUrl: res.postUrl,
@@ -106,11 +128,39 @@ export async function POST(request: NextRequest) {
               })
               .catch(err => {
                 channelResults.push({
-                  platform: 'facebook',
+                  platform: useCarousel ? 'facebook_carousel' : 'facebook',
                   accountName: assignedPage.page_name,
                   success: false,
                   error:
                     err instanceof Error ? err.message : 'Facebook post failed',
+                });
+              })
+          );
+        }
+
+        if (hasInstagram) {
+          const account = instagramAccounts[index % instagramAccounts.length];
+          tasks.push(
+            igPoster
+              .post({ contentId: content.id, account })
+              .then(res => {
+                channelResults.push({
+                  platform: 'instagram',
+                  accountName: account.accountName,
+                  success: res.success,
+                  postUrl: res.postUrl,
+                  error: res.error,
+                });
+              })
+              .catch(err => {
+                channelResults.push({
+                  platform: 'instagram',
+                  accountName: account.accountName,
+                  success: false,
+                  error:
+                    err instanceof Error
+                      ? err.message
+                      : 'Instagram post failed',
                 });
               })
           );
@@ -203,8 +253,9 @@ export async function POST(request: NextRequest) {
       posted: successCount,
       activeChannels: {
         facebook: hasFb ? pages!.length : 0,
-        bluesky: blueskyAccounts.length,
+        instagram: instagramAccounts.length,
         threads: threadsAccounts.length,
+        bluesky: blueskyAccounts.length,
       },
       results: finalResults,
     });

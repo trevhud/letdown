@@ -3,21 +3,23 @@
  * Facebook Page Creation & Database Insertion (Fully Automated)
  *
  * Creates Facebook Pages via Playwright automation, gets page access tokens
- * via Graph API using system user token, then inserts into Supabase database.
+ * via Graph API using system user token, then inserts into Cloudflare D1.
  *
  * Prerequisites:
  * 1. Logged into Facebook Business Manager in browser
  * 2. Chrome running with remote debugging: chrome --remote-debugging-port=9222
  * 3. System user token with business_management permission in .env.local
- * 4. Supabase environment variables set
+ * 4. Wrangler authenticated for Cloudflare D1 (`letdown` database)
  *
  * Usage:
- *   tsx scripts/create-and-save-facebook-pages.ts [page-name]
+ *   tsx scripts/create-and-save-facebook-pages.ts [page-name] [--limit=N]
+ *   npm run create-fb-pages-full -- --limit=2
  */
 
 import dotenv from 'dotenv';
 import { chromium, Browser, Page } from 'playwright';
-import { createClient } from '@supabase/supabase-js';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import * as yaml from 'yaml';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -48,7 +50,30 @@ interface CreatedPage {
   accessToken: string;
   category: string;
   sentimentBias?: 'left' | 'right';
+  cohort?: 'warmup' | 'link_only';
   createdAt: string;
+}
+
+interface ExistingD1Page {
+  page_id: string;
+  page_name: string;
+}
+
+interface CountRow {
+  count: number;
+}
+
+interface CohortCountRow extends CountRow {
+  cohort: 'warmup' | 'link_only';
+}
+
+interface SentimentCountRow extends CountRow {
+  sentiment_bias: 'left' | 'right';
+}
+
+interface CliOptions {
+  targetPageName?: string;
+  limit?: number;
 }
 
 interface FacebookGraphPage {
@@ -65,8 +90,6 @@ const GRAPH_API_VERSION = 'v23.0';
 const BUSINESS_ID = process.env.FACEBOOK_BUSINESS_ID;
 const SYSTEM_USER_TOKEN = process.env.FACEBOOK_SYSTEM_USER_TOKEN;
 const APP_SCOPED_SYSTEM_USER_ID = process.env.FACEBOOK_APP_SCOPED_ID;
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!BUSINESS_ID) {
   console.error('❌ Missing FACEBOOK_BUSINESS_ID environment variable');
@@ -83,16 +106,135 @@ if (!APP_SCOPED_SYSTEM_USER_ID) {
   process.exit(1);
 }
 
-if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-  console.error('❌ Missing Supabase environment variables');
-  process.exit(1);
-}
-
 const BASE_URL = `https://business.facebook.com/latest/settings/pages?business_id=${BUSINESS_ID}`;
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
 // Rate limiting
 const DELAY_BETWEEN_PAGES_MS = 60000; // 1 minute
+
+/**
+ * Safely format a string value for SQLite / D1 SQL literals
+ */
+function sqlStr(val: string | null | undefined): string {
+  if (val === null || val === undefined) {
+    return 'NULL';
+  }
+  return `'${val.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Execute a SQL query against remote Cloudflare D1 via Wrangler CLI
+ */
+function runD1Query<T = Record<string, unknown>>(sql: string): T[] {
+  const output = execFileSync(
+    'npx',
+    ['wrangler', 'd1', 'execute', 'letdown', '--remote', '--json', '--command', sql],
+    {
+      encoding: 'utf8',
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env, CI: 'true' },
+    }
+  );
+
+  const parsed = JSON.parse(output.trim()) as Array<{
+    results?: T[];
+    success?: boolean;
+  }>;
+
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return [];
+  }
+
+  return parsed[0].results ?? [];
+}
+
+/**
+ * Parse CLI arguments supporting optional page name and --limit=N
+ */
+function parseCliArgs(argv: string[]): CliOptions {
+  const options: CliOptions = {};
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--limit=')) {
+      const raw = arg.slice('--limit='.length);
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        console.error(
+          `❌ Invalid --limit value: "${raw}" (must be a positive integer)`
+        );
+        process.exit(1);
+      }
+      options.limit = parsed;
+    } else if (arg === '--limit') {
+      const raw = argv[++i];
+      const parsed = Number(raw);
+      if (!raw || !Number.isInteger(parsed) || parsed <= 0) {
+        console.error(
+          `❌ Invalid --limit value: "${raw ?? ''}" (must be a positive integer)`
+        );
+        process.exit(1);
+      }
+      options.limit = parsed;
+    } else if (!arg.startsWith('--') && !options.targetPageName) {
+      options.targetPageName = arg;
+    }
+  }
+
+  return options;
+}
+
+/**
+ * Query existing Facebook pages stored in Cloudflare D1
+ */
+function getExistingPagesFromD1(): ExistingD1Page[] {
+  return runD1Query<ExistingD1Page>(
+    'SELECT page_id, page_name FROM facebook_pages;'
+  );
+}
+
+/**
+ * Pick the cohort ('warmup' vs 'link_only') with fewer active pages in D1
+ */
+function chooseBalancedCohort(): 'warmup' | 'link_only' {
+  const rows = runD1Query<CohortCountRow>(
+    "SELECT cohort, COUNT(*) AS count FROM facebook_pages WHERE status = 'active' AND cohort IN ('warmup', 'link_only') GROUP BY cohort;"
+  );
+
+  let warmupCount = 0;
+  let linkOnlyCount = 0;
+
+  for (const row of rows) {
+    if (row.cohort === 'warmup') {
+      warmupCount = Number(row.count) || 0;
+    } else if (row.cohort === 'link_only') {
+      linkOnlyCount = Number(row.count) || 0;
+    }
+  }
+
+  return warmupCount <= linkOnlyCount ? 'warmup' : 'link_only';
+}
+
+/**
+ * Pick the sentiment_bias ('left' vs 'right') with fewer active pages in D1
+ */
+function chooseBalancedSentiment(): 'left' | 'right' {
+  const rows = runD1Query<SentimentCountRow>(
+    "SELECT sentiment_bias, COUNT(*) AS count FROM facebook_pages WHERE status = 'active' AND sentiment_bias IN ('left', 'right') GROUP BY sentiment_bias;"
+  );
+
+  let leftCount = 0;
+  let rightCount = 0;
+
+  for (const row of rows) {
+    if (row.sentiment_bias === 'left') {
+      leftCount = Number(row.count) || 0;
+    } else if (row.sentiment_bias === 'right') {
+      rightCount = Number(row.count) || 0;
+    }
+  }
+
+  return leftCount <= rightCount ? 'left' : 'right';
+}
 
 /**
  * Load page configurations from YAML file
@@ -280,38 +422,62 @@ async function getPageAccessToken(pageId: string): Promise<string | null> {
 }
 
 /**
- * Insert page into Supabase database
+ * Insert page into Cloudflare D1 database
  */
 async function insertPageToDatabase(page: CreatedPage): Promise<boolean> {
   try {
-    const { error } = await supabase.from('facebook_pages').upsert(
-      {
-        page_id: page.pageId,
-        page_name: page.name,
-        access_token: page.accessToken,
-        category: page.category,
-        sentiment_bias: page.sentimentBias || null,
-        status: 'active',
-        posts_count: 0,
-        posts_today: 0,
-      },
-      {
-        onConflict: 'page_id',
-      }
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const cohort = chooseBalancedCohort();
+    const sentimentBias = page.sentimentBias ?? chooseBalancedSentiment();
+
+    page.cohort = cohort;
+    page.sentimentBias = sentimentBias;
+    page.createdAt = createdAt;
+
+    const sql = `
+INSERT INTO facebook_pages (
+  id,
+  page_id,
+  page_name,
+  access_token,
+  category,
+  sentiment_bias,
+  cohort,
+  status,
+  posts_count,
+  posts_today,
+  created_at
+) VALUES (
+  ${sqlStr(id)},
+  ${sqlStr(page.pageId)},
+  ${sqlStr(page.name)},
+  ${sqlStr(page.accessToken)},
+  ${sqlStr(page.category)},
+  ${sqlStr(sentimentBias)},
+  ${sqlStr(cohort)},
+  'active',
+  0,
+  0,
+  ${sqlStr(createdAt)}
+)
+ON CONFLICT(page_id) DO UPDATE SET
+  page_name = excluded.page_name,
+  access_token = excluded.access_token,
+  category = excluded.category,
+  sentiment_bias = excluded.sentiment_bias,
+  cohort = excluded.cohort,
+  status = 'active';
+`.trim();
+
+    runD1Query(sql);
+
+    console.log(
+      `  ✅ Inserted into Cloudflare D1 (sentiment: ${sentimentBias}, cohort: ${cohort})`
     );
-
-    if (error) {
-      console.error(`  ❌ Database error:`, error.message);
-      return false;
-    }
-
-    const sentimentMsg = page.sentimentBias
-      ? ` (sentiment: ${page.sentimentBias})`
-      : '';
-    console.log(`  ✅ Inserted into database${sentimentMsg}`);
     return true;
   } catch (error) {
-    console.error(`  ❌ Failed to insert:`, error);
+    console.error(`  ❌ Failed to insert into D1:`, error);
     return false;
   }
 }
@@ -765,6 +931,8 @@ function saveCreatedPages(pages: CreatedPage[]) {
     name: p.name,
     pageId: p.pageId,
     category: p.category,
+    sentimentBias: p.sentimentBias,
+    cohort: p.cohort,
     createdAt: p.createdAt,
   }));
   fs.writeFileSync(outputPath, JSON.stringify(pagesWithoutTokens, null, 2));
@@ -779,14 +947,23 @@ async function main() {
     '🚀 Facebook Page Creation & Database Insertion (Fully Automated)\n'
   );
 
-  // Get page name from command line argument
-  const targetPageName = process.argv[2];
+  // Parse CLI arguments (optional page name and/or --limit=N)
+  const { targetPageName, limit } = parseCliArgs(process.argv.slice(2));
 
   // Load configurations
   const allPageConfigs = loadPageConfigs();
-  console.log(`📋 Loaded ${allPageConfigs.length} pages from YAML\n`);
+  console.log(`📋 Loaded ${allPageConfigs.length} pages from YAML`);
 
-  // Filter to specific page if name provided
+  // Check existing pages in Cloudflare D1
+  console.log('🗄️  Checking existing pages in Cloudflare D1...');
+  const existingD1Pages = getExistingPagesFromD1();
+  const existingD1PageNames = new Set(
+    existingD1Pages.map(p => p.page_name.trim().toLowerCase())
+  );
+  const existingD1PageIds = new Set(existingD1Pages.map(p => p.page_id));
+  console.log(`✅ Found ${existingD1Pages.length} existing pages in D1\n`);
+
+  // Filter to specific page if name provided, otherwise skip pages already in D1
   let pageConfigs: FacebookPage[];
   if (targetPageName) {
     const foundPage = allPageConfigs.find(p => p.name === targetPageName);
@@ -796,11 +973,39 @@ async function main() {
       allPageConfigs.forEach((p, i) => console.log(`  ${i + 1}. ${p.name}`));
       process.exit(1);
     }
+    if (existingD1PageNames.has(foundPage.name.trim().toLowerCase())) {
+      console.log(
+        `⏭️  Page "${foundPage.name}" already exists in Cloudflare D1 — skipping.\n`
+      );
+      return;
+    }
     pageConfigs = [foundPage];
     console.log(`🎯 Creating single page: "${targetPageName}"\n`);
   } else {
-    pageConfigs = allPageConfigs;
-    console.log(`📋 Creating all ${pageConfigs.length} pages\n`);
+    const remainingPages = allPageConfigs.filter(
+      p => !existingD1PageNames.has(p.name.trim().toLowerCase())
+    );
+    const skippedCount = allPageConfigs.length - remainingPages.length;
+    if (skippedCount > 0) {
+      console.log(
+        `⏭️  Skipping ${skippedCount} page(s) that already exist in D1`
+      );
+    }
+    if (remainingPages.length === 0) {
+      console.log(
+        '✅ All pages in YAML already exist in Cloudflare D1 — nothing to create.\n'
+      );
+      return;
+    }
+    if (limit !== undefined) {
+      pageConfigs = remainingPages.slice(0, limit);
+      console.log(
+        `📋 Creating ${pageConfigs.length} of ${remainingPages.length} remaining page(s) (--limit=${limit})\n`
+      );
+    } else {
+      pageConfigs = remainingPages;
+      console.log(`📋 Creating all ${pageConfigs.length} remaining page(s)\n`);
+    }
   }
 
   // Launch browser
@@ -815,14 +1020,15 @@ async function main() {
   console.log(`🔗 Navigating to ${BASE_URL}\n`);
   await page.goto(BASE_URL, { waitUntil: 'networkidle' });
 
-  // Get existing page IDs before starting
-  console.log('📋 Fetching existing pages...');
+  // Get existing page IDs before starting (Graph API + D1)
+  console.log('📋 Fetching existing pages from Graph API...');
   const existingPagesUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${BUSINESS_ID}/owned_pages?fields=id&access_token=${SYSTEM_USER_TOKEN}`;
   const existingPagesResponse = await fetch(existingPagesUrl);
   const existingPagesData = await existingPagesResponse.json();
-  const existingPageIds = new Set<string>(
-    (existingPagesData.data || []).map((p: FacebookGraphPage) => p.id)
-  );
+  const existingPageIds = new Set<string>([
+    ...existingD1PageIds,
+    ...(existingPagesData.data || []).map((p: FacebookGraphPage) => p.id),
+  ]);
   console.log(`✅ Found ${existingPageIds.size} existing pages\n`);
 
   // Create pages

@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/auth';
 import { getDB, nowIso } from '@/lib/db';
 import { BlueskyPoster } from '@/services/social/BlueskyPoster';
 import { ThreadsPoster } from '@/services/social/ThreadsPoster';
+import { InstagramPoster } from '@/services/social/InstagramPoster';
 
 interface PostSyncRow {
   id: string;
@@ -136,38 +137,57 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Also sync Bluesky & Threads post metrics
-    const [{ results: bskyPosts }, { results: threadsPosts }] =
-      await Promise.all([
-        db
-          .prepare(
-            `SELECT id, platform_post_id
-             FROM posts
-             WHERE platform = 'bluesky'
-               AND platform_post_id IS NOT NULL
-               AND (posted_at >= ? OR metrics_synced_at IS NULL)
-             ORDER BY posted_at DESC
-             LIMIT 100`
-          )
-          .bind(cutoff)
-          .all<{ id: string; platform_post_id: string }>(),
-        db
-          .prepare(
-            `SELECT id, platform_post_id, account_id
-             FROM posts
-             WHERE platform = 'threads'
-               AND platform_post_id IS NOT NULL
-               AND (posted_at >= ? OR metrics_synced_at IS NULL)
-             ORDER BY posted_at DESC
-             LIMIT 100`
-          )
-          .bind(cutoff)
-          .all<{
-            id: string;
-            platform_post_id: string;
-            account_id: string | null;
-          }>(),
-      ]);
+    // Also sync Bluesky, Threads, and Instagram post metrics
+    const [
+      { results: bskyPosts },
+      { results: threadsPosts },
+      { results: igPosts },
+    ] = await Promise.all([
+      db
+        .prepare(
+          `SELECT id, platform_post_id
+           FROM posts
+           WHERE platform = 'bluesky'
+             AND platform_post_id IS NOT NULL
+             AND (posted_at >= ? OR metrics_synced_at IS NULL)
+           ORDER BY posted_at DESC
+           LIMIT 100`
+        )
+        .bind(cutoff)
+        .all<{ id: string; platform_post_id: string }>(),
+      db
+        .prepare(
+          `SELECT id, platform_post_id, account_id
+           FROM posts
+           WHERE platform = 'threads'
+             AND platform_post_id IS NOT NULL
+             AND (posted_at >= ? OR metrics_synced_at IS NULL)
+           ORDER BY posted_at DESC
+           LIMIT 100`
+        )
+        .bind(cutoff)
+        .all<{
+          id: string;
+          platform_post_id: string;
+          account_id: string | null;
+        }>(),
+      db
+        .prepare(
+          `SELECT id, platform_post_id, account_id
+           FROM posts
+           WHERE platform = 'instagram'
+             AND platform_post_id IS NOT NULL
+             AND (posted_at >= ? OR metrics_synced_at IS NULL)
+           ORDER BY posted_at DESC
+           LIMIT 100`
+        )
+        .bind(cutoff)
+        .all<{
+          id: string;
+          platform_post_id: string;
+          account_id: string | null;
+        }>(),
+    ]);
 
     const bskyResult =
       bskyPosts && bskyPosts.length > 0
@@ -179,12 +199,18 @@ export async function POST(request: NextRequest) {
         ? await new ThreadsPoster().syncMetrics(threadsPosts)
         : { updated: 0, errors: 0 };
 
+    const igResult =
+      igPosts && igPosts.length > 0
+        ? await new InstagramPoster().syncMetrics(igPosts)
+        : { updated: 0, errors: 0 };
+
     return NextResponse.json({
       success: true,
-      synced: synced + bskyResult.updated + threadsResult.updated,
-      facebook: { synced, total: posts.length, errors },
-      bluesky: bskyResult,
+      synced: synced + bskyResult.updated + threadsResult.updated + igResult.updated,
+      facebook: { synced, total: fbPosts.length, errors },
+      instagram: igResult,
       threads: threadsResult,
+      bluesky: bskyResult,
     });
   } catch (error) {
     console.error('[SyncMetrics] Error:', error);
