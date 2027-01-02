@@ -20,6 +20,7 @@
     "format:check": "prettier --check .",
     "create-fb-pages": "tsx scripts/create-facebook-page.ts",
     "create-fb-pages-full": "tsx scripts/create-and-save-facebook-pages.ts",
+    "ramp-up-fb-page": "tsx scripts/ramp-up-fb-page.ts",
     "insert-fb-pages": "tsx scripts/insert-facebook-pages-to-db.ts",
     "prepare": "husky"
   },
